@@ -1,1 +1,9 @@
+ HEAD
 .venv/
+
+.venv/
+data/raw/
+__pycache__/
+*.pyc
+.vscode/
+a1697efeab82dbb284073eb55d3dbfbf03f3c0d4
