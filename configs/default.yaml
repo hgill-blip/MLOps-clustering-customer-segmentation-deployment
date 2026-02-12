@@ -1,0 +1,6 @@
+# Default configuration for the go auto customer segmentation project 
+
+paths:
+  raw_data: data/raw/GoAutoServices.xlsx
+  processed_data: data/processed/processed_data.csv
+  # model: models/model.pkl
