@@ -3,4 +3,30 @@
 paths:
   raw_data: data/raw/GoAutoServices.xlsx
   processed_data: data/processed/processed_data.csv
+  features_data: data/features/go_auto_features.csv
   # model: models/model.pkl
+
+
+features:
+  id_cols:
+    - vin
+    - make
+    - dealer_name
+  clustering:
+    - appointment_count
+    - car_age
+    - cust_pay_freq
+    - warr_pay_freq
+    - make_match
+    - cust_pay_sum
+    - warr_pay_sum
+    - both_pay_sum
+    - cost_sum
+    - cust_pay_mean
+    - warr_pay_mean
+    - both_pay_mean
+    - cost_mean
+    - median_distance
+    - mean_distance
+    - app_freq
+    - anytime_loyal
