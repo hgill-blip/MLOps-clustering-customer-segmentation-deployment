@@ -15,7 +15,7 @@ def load_and_clean(path):
     Loads raw data from path and cleans it 
     '''
     # Load the raw data 
-    df = pd.read_excel(path)
+    df = pd.read_csv(path)
 
     # Drop duplicate rows 
     df.drop_duplicates(inplace=True, ignore_index=True)
