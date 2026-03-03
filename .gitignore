@@ -1,9 +1,28 @@
- HEAD
+# ---- Python environment ----
 .venv/
 
-.venv/
-data/raw/
+# ---- Bytecode and caches ----
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# ---- ML artifacts ----
+#models/*.pkl  # update this after train is done 
+#!models/.gitkeep
+
+# ---- Data ----
+# DVC also handles this via data/.gitignore, but we list it
+# here so the root .gitignore is self-documenting.
+data/processed/
+
+# ---- Experiment tracking (MLflow) ----
+mlruns/
+mlflow.db
+
+# ---- Data versioning (DVC) ----
+.dvc/cache/
+.dvc/tmp/
+.dvc/config.local
+
+# ---- IDE ----
 .vscode/
-a1697efeab82dbb284073eb55d3dbfbf03f3c0d4
