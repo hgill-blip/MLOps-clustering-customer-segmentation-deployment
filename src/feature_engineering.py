@@ -25,7 +25,10 @@ def build_features(df: pd.DataFrame, feature_cols: list[str]) -> pd.DataFrame:
 
     # Feature: Appointment count (number of times the VIN has had an appointment)
     df['appointment_count'] = df.groupby('vin')['vin'].transform('count')
+    df["service_date"] = pd.to_datetime(df["service_date"], errors="coerce")
+    df["year"] = pd.to_numeric(df["year"], errors="coerce")
 
+    df = df.dropna(subset=["service_date", "year"]).copy()
 
 
     # Feature: customer_pay frequency and warranty_pay frequency
@@ -131,7 +134,7 @@ def parse_args():
     # Create object to parse CLI args for this script 
     parser = argparse.ArgumentParser(description="Build features for clustering.")
     # Add args for config file, input data path, and output data path
-    parser.add_argument("--config", default="configs/default.yaml", help="Path to YAML config")
+    parser.add_argument("--config", default="config/default.yaml", help="Path to YAML config")
     parser.add_argument("--input", default=None, help="Override processed data path")
     parser.add_argument("--output", default=None, help="Override features output path")
 

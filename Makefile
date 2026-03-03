@@ -1,3 +1,6 @@
+.PHONY: venv preprocess feature_engineering train evaluate predict tests mlflow-ui clean
+
+
 # Create virtual environment and install dependencies
 venv:
 	python3 -m venv venv
@@ -17,7 +20,18 @@ train:
 evaluate:
 	.venv/bin/python src/evaluate.py
 
+tests:
+	.venv/bin/python -m pytest tests/
+
+mlflow-ui: 
+    .venv/bin/mlflow ui --backend-store-uri mlruns
+
 # Delete the virtual environment
 clean:
 	rm -rf .venv/
 	
+dvc-push: 
+    dvc push 
+
+dvc-pull: 
+    dvc pull 
