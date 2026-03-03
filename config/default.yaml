@@ -32,7 +32,6 @@ features:
     - anytime_loyal
 
 
-
 mlflow: 
   tracking_uri: mlruns 
   experiment_name: clustering_customer_segmentation_goauto
