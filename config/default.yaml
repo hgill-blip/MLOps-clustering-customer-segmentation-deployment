@@ -1,7 +1,7 @@
 # Default configuration for the go auto customer segmentation project 
 
 paths:
-  raw_data: data/raw/GoAutoServices.xlsx
+  raw_data: data/raw/dummy_dealership.csv
   processed_data: data/processed/processed_data.csv
   features_data: data/features/go_auto_features.csv
   # model: models/model.pkl
