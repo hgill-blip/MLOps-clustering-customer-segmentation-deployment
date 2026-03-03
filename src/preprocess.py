@@ -11,6 +11,9 @@ from utils.config import load_config
 
 
 def load_and_clean(path):
+    '''
+    Loads raw data from path and cleans it 
+    '''
     # Load the raw data 
     df = pd.read_excel(path)
 
