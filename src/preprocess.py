@@ -62,7 +62,7 @@ def parse_args():
     '''
 
     # Set up command line arguments for the preprocessing script
-    parser = argparse.ArgumentParser(description="Preprocess raw churn data.")
+    parser = argparse.ArgumentParser(description="Preprocess raw data.")
 
     # Add arguments for config file, input data path, and output data path
     parser.add_argument("--config", default="config/default.yaml",
