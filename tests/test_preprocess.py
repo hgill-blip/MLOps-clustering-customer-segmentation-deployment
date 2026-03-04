@@ -61,3 +61,4 @@ def test_load_and_clean_fixes_make_names(tmp_path):
     path = _make_sample_csv(tmp_path)
     df = load_and_clean(path)
     assert df.iloc[0]["make"] == "HOND"
+

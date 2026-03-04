@@ -16,7 +16,7 @@ This repository upgrades a previous machine learning project into a more **opera
 
 ## Project Goals
 - **Reproducible setup** with pinned dependencies
-- **Modular pipeline** (preprocess → train → evaluate → predict)
+- **Modular pipeline** (preprocess → feature_engineering → train → clustering_visuals)
 - **Repeatable runs** using scripts + configs
 - **Maintainable collaboration** via branches + pull requests
 - **Versioned artifacts** (processed data + models + experiment records)
@@ -28,18 +28,18 @@ This repository upgrades a previous machine learning project into a more **opera
 ```bash
 ml_project/
 ├── data/
-│   ├── raw/               # original/raw datasets (often not committed)
-│   ├── processed/         # cleaned/feature-engineered outputs
+│   ├── raw/               # original/raw datasets 
+│   ├── processed/         # processed output
 │   └── external/          # third-party/reference data
 ├── models/                # saved trained models (.pkl, .joblib, .pt, etc.)
 ├── notebooks/             # exploration and demos (Jupyter/Colab)
 ├── src/
 │   ├── preprocess.py      # preprocessing logic
-│   ├── train.py           # training entrypoint
-│   ├── evaluate.py        # evaluation entrypoint
-│   ├── predict.py         # prediction/inference entrypoint
+│   ├── feature_engineering.py  # feature_engineering
+│   ├── train.py        # Train
+│   ├── clustering_visuals.py #generate cluster visuals
 │   └── utils/             # helper functions/classes
-├── configs/               # YAML/JSON configs (params, paths, hyperparams)
+├── config/               # YAML/JSON configs (params, paths, hyperparams)
 ├── docs/                  # documentation (optional extra docs)
 ├── experiments/           # experiment notes/records (optional but recommended)
 ├── logs/                  # run logs (optional but recommended)

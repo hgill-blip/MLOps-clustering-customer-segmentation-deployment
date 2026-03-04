@@ -1,4 +1,4 @@
- """
+"""
 clustering_visuals.py — Create per-dealer clustering visuals and log them to MLflow.
 
 Creates per dealer:
@@ -37,7 +37,7 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Generate per-dealer clustering visuals from train.py outputs and log to MLflow.")
     
-    p.add_argument("--config", default="configs/default.yaml", help="Path to YAML config file")
+    p.add_argument("--config", default="config/default.yaml", help="Path to YAML config file")
     return p.parse_args()
 
 # find the MLflow run ID for the dealer’s training run, so your visuals can be logged into the same run

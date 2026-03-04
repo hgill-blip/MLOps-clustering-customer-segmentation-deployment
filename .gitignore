@@ -6,22 +6,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# ---- ML artifacts ----
-#models/*.pkl  # update this after train is done 
-#!models/.gitkeep
-
-# ---- Data ----
-# DVC also handles this via data/.gitignore, but we list it
-# here so the root .gitignore is self-documenting.
-data/processed/
+# ---- Generated data/artifacts ----
 data/features/
-
 models/
 outputs/
-mlruns/
-
-
-# ---- Experiment tracking (MLflow) ----
 mlruns/
 mlflow.db
 

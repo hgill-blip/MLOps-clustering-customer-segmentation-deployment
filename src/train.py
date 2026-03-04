@@ -61,20 +61,20 @@ def parse_args():
 
 
 def compute_metrics(X_scaled, labels):
-    """Compute common clustering metrics."""
+    """Compute common clustering metrics safely."""
     metrics = {}
     uniq = pd.Series(labels).nunique()
+    n_samples = len(labels)
 
-    # silhouette needs >=2 clusters and < n_samples clusters
-    if uniq < 2 or uniq >= len(labels):
+    # If clustering is invalid for these metrics, return NaN instead of crashing
+    if uniq < 2 or uniq >= n_samples:
         metrics["silhouette"] = float("nan")
-    else:
-        metrics["silhouette"] = float(silhouette_score(X_scaled, labels))
+        metrics["calinski_harabasz"] = float("nan")
+        metrics["davies_bouldin"] = float("nan")
+        return metrics
 
-    # Ratio of between-cluster dispersion to within-cluster dispersion
+    metrics["silhouette"] = float(silhouette_score(X_scaled, labels))
     metrics["calinski_harabasz"] = float(calinski_harabasz_score(X_scaled, labels))
-
-    # Average similarity between each cluster and its most similar cluster
     metrics["davies_bouldin"] = float(davies_bouldin_score(X_scaled, labels))
 
     return metrics
