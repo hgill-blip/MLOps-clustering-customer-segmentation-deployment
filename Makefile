@@ -9,7 +9,7 @@ venv:
 # Run individual pipeline steps
 preprocess:
 	.venv/bin/python src/preprocess.py
-
+pip
 feature_engineering:
 	.venv/bin/python src/feature_engineering.py
 

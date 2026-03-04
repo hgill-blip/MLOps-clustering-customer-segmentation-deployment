@@ -129,7 +129,7 @@ def main():
     print(f"Dealers to train: {dealers}")
 
     # run training and prediction inside an MLflow run to log parameters, metrics, and artifacts
-    with mlflow.start_run():
+    with mlflow.start_run(run_name=f"all_dealers_k={k}"):
         # Log global parameters 
         mlflow.log_param("k", k)
         mlflow.log_param("random_state", random_state)
@@ -138,6 +138,7 @@ def main():
         mlflow.log_param("feature_cols", ",".join(feature_cols))
 
         all_preds = []
+        all_metrics = []
 
         # loop over dealers build a pipeline for each one 
         for dealer in dealers:
@@ -172,6 +173,7 @@ def main():
             # Metrics need scaled X
             X_scaled = pipeline.named_steps["scaler"].transform(X.values)
             metrics = compute_metrics(X_scaled, labels)
+            all_metrics.append(metrics)
 
             # Log dealer-specific metrics & params (child run in mlflow - ie. per dealer params)
             with mlflow.start_run(run_name=f"dealer={dealer}", nested=True):
@@ -205,6 +207,16 @@ def main():
                 print(f"Logged MLflow run for dealer '{dealer}'")
 
                 all_preds.append(preds)
+
+        # Log average metrics to parent run so the main MLflow table shows scores too
+        if all_metrics:
+            avg_silhouette = pd.Series([m["silhouette"] for m in all_metrics]).mean()
+            avg_calinski = pd.Series([m["calinski_harabasz"] for m in all_metrics]).mean()
+            avg_davies = pd.Series([m["davies_bouldin"] for m in all_metrics]).mean()
+
+            mlflow.log_metric("silhouette", float(avg_silhouette))
+            mlflow.log_metric("calinski_harabasz", float(avg_calinski))
+            mlflow.log_metric("davies_bouldin", float(avg_davies))
 
         # Save combined predictions 
         if all_preds:
