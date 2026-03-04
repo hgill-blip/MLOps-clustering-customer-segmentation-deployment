@@ -1,4 +1,4 @@
-.PHONY: venv preprocess feature_engineering train clustering_visuals tests mlflow-ui clean dvc-push dvc-pull all
+.PHONY: venv preprocess feature_engineering train clustering_visuals tests mlflow-ui clean dvc-push dvc-pull tune all
 
 # Create virtual environment and install dependencies
 venv:
@@ -9,7 +9,7 @@ venv:
 # Run individual pipeline steps
 preprocess:
 	.venv/bin/python src/preprocess.py
-pip
+
 feature_engineering:
 	.venv/bin/python src/feature_engineering.py
 
@@ -18,6 +18,9 @@ train:
 
 clustering_visuals:
 	.venv/bin/python src/clustering_visuals.py
+
+tune:
+	.venv/bin/python src/tune.py --config config/default.yaml
 
 # Run tests
 tests:
@@ -43,4 +46,9 @@ dvc-pull:
 
 # Delete the virtual environment
 clean:
-	rm -rf .venv/
+	rm -rf .venv
+
+.PHONY: clean-all
+
+clean-all:
+	rm -rf .venv __pycache__ .pytest_cache mlruns outputs models/*.pkl data/processed/*.csv data/features/*.csvve
