@@ -32,6 +32,12 @@ features:
     - anytime_loyal
 
 
+training:
+  k: 4
+  random_state: 42
+  quantile_n: 1000
+
+
 mlflow: 
   tracking_uri: mlruns 
   experiment_name: clustering_customer_segmentation_goauto

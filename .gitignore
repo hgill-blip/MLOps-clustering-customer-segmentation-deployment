@@ -14,6 +14,12 @@ __pycache__/
 # DVC also handles this via data/.gitignore, but we list it
 # here so the root .gitignore is self-documenting.
 data/processed/
+data/features/
+
+models/
+outputs/
+mlruns/
+
 
 # ---- Experiment tracking (MLflow) ----
 mlruns/

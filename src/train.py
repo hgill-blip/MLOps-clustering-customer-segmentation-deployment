@@ -48,7 +48,7 @@ def parse_args():
     # Create argument parser for command-line options
     parser = argparse.ArgumentParser(description="Train per-dealer clustering pipelines.")
     # defauly config file path; if you run --config with a different path, it will override this default path
-    parser.add_argument("--config", default="configs/default.yaml",
+    parser.add_argument("--config", default="config/default.yaml",
                         help="Path to YAML config file")
     parser.add_argument("--data", default=None, help="Override features data path")
     parser.add_argument("--models-dir", default=None, help="Override models output dir")
