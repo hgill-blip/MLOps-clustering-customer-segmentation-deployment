@@ -44,6 +44,10 @@ dvc-push:
 dvc-pull:
 	.venv/bin/dvc pull
 
+# Run Flask API server
+api:
+	.venv/bin/python src/app.py
+
 # Delete the virtual environment
 clean:
 	rm -rf .venv
