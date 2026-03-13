@@ -3,11 +3,11 @@
 # MLAD-2500 — ML Deployment / Software Development (Winter 2026)
 ## Team: Pipeline Pirates
 
-This repository extends a previous machine learning project into a more operational, reproducible, and maintainable ML system. The main course objective is to apply MLOps and software development practices so that a team can run, test, reproduce, and improve the project more reliably.
+This repository extends a previous machine learning project into a more operational, reproducible, and maintainable ML system. The project applies MLOps and software development practices so that a team can run, test, reproduce, interpret, and serve a clustering workflow more reliably.
 
 ---
 
-## Team Members
+# Team Members
 
 - Navodhi Ranatunga
 - Dharminder Singh
@@ -16,27 +16,79 @@ This repository extends a previous machine learning project into a more operatio
 
 ---
 
-## Project Overview
+# Project Overview
 
-This project is organized as a modular machine learning pipeline for clustering and segmentation work. The repository separates preprocessing, feature engineering, training, tuning, visualization, configuration, testing, and local API serving into clear components.
+This project is organized as a modular machine learning pipeline for dealer-specific customer clustering and segmentation.
 
-The goal is not only to produce model outputs, but also to make the workflow easier to understand, reproduce, validate, and maintain as a team.
+The repository separates the workflow into clear stages:
+- preprocessing
+- feature engineering
+- model training
+- hyperparameter tuning
+- deployment version promotion
+- clustering interpretation
+- configuration management
+- automated testing
+- local API serving
+
+The goal is not only to produce model outputs, but also to make the workflow easier to understand, reproduce, validate, deploy, and maintain as a team.
 
 ---
 
-## Project Goals
+# Project Goals
 
 - Create a reproducible setup with pinned dependencies
 - Organize the workflow into modular pipeline stages
-- Support repeatable runs using scripts and configuration files
+- Support repeatable runs using scripts, config files, and a Makefile
 - Improve maintainability through team-based version control practices
-- Track project artifacts and data-related changes
-- Add basic local API functionality
-- Add automated tests for core project components
+- Track model artifacts and experiment metadata
+- Package promoted models into versioned deployment folders
+- Serve promoted models through a local Flask API
+- Add automated tests for the API and core project components
 
 ---
 
-## Repository Structure (last update: March 12 2026)
+# Key Project Updates
+
+| Update | Description |
+|---|---|
+| Modular workflow | The project is now structured into preprocessing, feature engineering, training, tuning, promotion, visualization, and serving stages. |
+| Versioned deployment | Promoted models are packaged into version folders such as `models/v1/` and `models/v2/`. |
+| API improvements | The Flask API now includes `/health`, `/info`, `/v1/predict`, `/v2/predict`, batch support, and Swagger docs. |
+| Testing | API behavior is validated with `pytest`. |
+| Reproducibility | Shared configuration, pinned dependencies, and Makefile commands make the workflow easier to rerun consistently. |
+
+---
+
+# Project Workflow
+
+The project is designed as a staged pipeline:
+
+1. **Preprocessing**
+   - Clean the raw source dataset
+   - Standardize key fields such as dates, costs, and makes
+
+2. **Feature Engineering**
+   - Build customer/VIN-owner clustering features from cleaned service records
+
+3. **Training**
+   - Train dealer-specific clustering pipelines
+
+4. **Tuning**
+   - Compare candidate values of `k` across dealers
+
+5. **Promotion**
+   - Select one tuning result and package it into deployment versions such as `v1` and `v2`
+
+6. **Visualization**
+   - Generate interpretation artifacts for promoted clustering models
+
+7. **Serving**
+   - Load promoted deployment versions into a Flask API and serve cluster predictions
+
+---
+
+# Repository Structure
 
 ```bash
 .
@@ -47,6 +99,8 @@ The goal is not only to produce model outputs, but also to make the workflow eas
 ├── data/
 │   ├── external/
 │   ├── features/
+│   ├── processed/
+│   ├── raw/
 │   ├── .gitignore
 │   ├── processed.dvc
 │   └── raw.dvc
@@ -62,6 +116,9 @@ The goal is not only to produce model outputs, but also to make the workflow eas
 │   ├── GO_AUTO_EDA.ipynb
 │   ├── GO_AUTO_ML.ipynb
 │   └── YMCA_MODEL_final_sectioned.ipynb
+├── outputs/
+│   ├── predictions/
+│   └── tuning/
 ├── src/
 │   ├── utils/
 │   │   ├── .gitkeep
@@ -70,6 +127,7 @@ The goal is not only to produce model outputs, but also to make the workflow eas
 │   ├── clustering_visuals.py
 │   ├── feature_engineering.py
 │   ├── preprocess.py
+│   ├── promote_models.py
 │   ├── train.py
 │   └── tune.py
 ├── tests/
@@ -84,6 +142,7 @@ The goal is not only to produce model outputs, but also to make the workflow eas
 ├── pytest.ini
 ├── README.md
 └── requirements.txt
+
 ```
 
 ## Setup
@@ -100,82 +159,70 @@ cd <your-repository-folder>
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-```
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-
 
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## Usage
-
-- Run preprocessing
+### 2. Install Dependencies
 
 ```bash
-python src/preprocess.py
+pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-- Run feature engineering
+## Running the Project
+
+### Use the makefile
+
+- create virtual env
 
 ```bash
-python src/feature_engineering.py
+make venv
 ```
 
-- Run training
+- Run each stage individually
 
 ```bash
-python src/train.py
+make preprocess
+make feature_engineering
+make train
+make tune
+make promote
+make clustering_visuals
 ```
 
-- Run tuning
-
-```bash
-python src/tune.py
-```
-
-- Generate clustering visuals
-
-```bash
-python src/clustering_visuals.py
-```
-
-- Running the API
-
-Start the API locally with:
+- Run the api
 
 ```bash
 make api
 ```
+
+- Run tests
+
+```bash
+make tests
+```
+
+- Run the full deployment-oriented workflow
+
+```bash
+make all
+```
+
+### API Overview:
 
 The server starts on:
 
 http://127.0.0.1:5000
 
 
-## Testing
+## Endpoint Table
 
-- Testing
-
-This project uses pytest for automated testing.
-
-- Run all tests
-
-```bash
-python -m pytest -v
-```
-
-= Run one test file
-
-```bash
-python -m pytest tests/test_api.py -v
-```
-
-- Run one specific test
-
-```bash
-python -m pytest tests/test_api.py::test_health -v
-```
+| Endpoint | Method | Purpose | Input | Output |
+|---|---|---|---|---|
+| `/health` | `GET` | Confirm the API is running and show how many dealer models were loaded per version | None | JSON status response with loaded version counts |
+| `/info` | `GET` | Describe the API contract, available endpoints, required input format, and example payload | None | JSON metadata about the API |
+| `/v1/predict` | `POST` | Generate a cluster prediction using promoted models from `models/v1/` | Single JSON object or list of JSON objects | JSON prediction response or list of responses |
+| `/v2/predict` | `POST` | Generate a cluster prediction using promoted models from `models/v2/` | Single JSON object or list of JSON objects | JSON prediction response or list of responses |
+| `/apidocs/` | `GET` | Open Swagger UI generated by Flasgger | None | Interactive API documentation in the browser |
