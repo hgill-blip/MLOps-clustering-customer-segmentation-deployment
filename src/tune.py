@@ -2,51 +2,87 @@
 tune.py
 -------
 
-Tune clustering hyperparameters and save ranked tuning results.
-
 Purpose
 -------
-This script evaluates multiple clustering settings, compares their
-performance, and writes a ranked results table that can later be used
-by `promote_models.py` to create deployment versions such as:
+Evaluate multiple clustering configurations and rank candidate values of `k`
+before promotion into deployment versions.
 
-- v1
-- v2
-- v3
+What this module does
+---------------------
+This module reads the engineered feature table, tests a list of candidate
+cluster counts, and measures how each candidate performs across the available
+dealers.
 
-Why this exists
----------------
-Tuning and deployment are related, but they are not the same step.
+For each candidate `k`, it:
+- builds temporary dealer-specific clustering pipelines
+- trains them on the engineered feature data
+- computes clustering quality metrics
+- averages those metrics across dealers
+- saves a ranked tuning results table for later decision-making
 
-- `tune.py` explores candidate model settings
-- `promote_models.py` chooses one candidate and promotes it into a
-  deployment-ready version folder
+The output of this module is not a deployed model.
+Its main artifact is a comparison table, usually saved as:
+    outputs/tuning/tuning_results.csv
 
-Keeping these steps separate makes the project easier to understand,
-test, and extend.
+Why this module exists
+----------------------
+Training a clustering model requires choosing how many clusters to create.
+That choice is represented by `k`.
 
-What changed from the previous version
+If `k` is too small:
+- important customer behavior groups may be merged together
+
+If `k` is too large:
+- clusters may become noisy, unstable, or hard to explain
+
+Rather than guessing, this module provides a structured tuning step so the
+team can compare several candidate values and choose from evidence instead
+of intuition alone.
+
+How this module fits into the pipeline
 --------------------------------------
-Compared with the previous version of `tune.py`, this module now:
+The project workflow is organized into stages:
 
+1. preprocess.py
+   Clean the raw source data
 
-- keeps `X` as a pandas DataFrame instead of using `X.values`
-   so feature names are preserved
-- saves tuning results in a ranked table
-- focuses only on tuning and ranking candidate `k` values
-- no longer creates deployment folders such as `models/v1/` or `models/v2/`
-- no longer trains and saves promoted version models
-- no longer writes `deployment_versions.csv`
-- keeps `X` as a pandas DataFrame instead of using `X.values`,
-   so feature names are preserved and sklearn warnings are avoided
-- saves a clean ranked `tuning_results.csv` for later use by
-   `promote_models.py`
+2. feature_engineering.py
+   Build the clustering feature table
+
+3. train.py
+   Train dealer-specific clustering pipelines
+
+4. tune.py
+   Compare candidate `k` values across dealers
+
+5. promote_models.py
+   Select one tuning result and turn it into a deployment version
+
+6. app.py
+   Serve promoted models through the API
+
+Design choices
+--------------
+This module intentionally focuses on model selection support.
+
+It does not:
+- save deployment version folders
+- expose predictions through the API
+- permanently register a chosen model version
+
+That separation makes it easier for the team to:
+- compare alternatives
+- document why a value of `k` was chosen
+- rerun tuning without changing deployment state
 """
 
-import os
+from __future__ import annotations
+
 import argparse
-import pandas as pd
+import os
+
 import mlflow
+import pandas as pd
 
 try:
     from src.utils.config import load_config
@@ -54,24 +90,31 @@ except ModuleNotFoundError:
     from utils.config import load_config
 
 try:
-    from src.train import build_pipeline, compute_metrics
+    from src.train import build_pipeline, compute_metrics, prepare_feature_matrix
 except ModuleNotFoundError:
-    from train import build_pipeline, compute_metrics
+    from train import build_pipeline, compute_metrics, prepare_feature_matrix
 
 
 def parse_args():
     """
-    Parse command-line arguments for tuning.
+    Parse command-line arguments for the tuning workflow.
+
+    Why this exists
+    ---------------
+    Tuning is often rerun under slightly different conditions, so the team
+    may want to:
+    - point to a different engineered feature file
+    - test a custom list of candidate `k` values
+    - tune only one dealer for debugging or exploration
 
     Returns
     -------
     argparse.Namespace
-        Parsed command-line arguments
+        Parsed command-line arguments.
     """
     parser = argparse.ArgumentParser(
         description="Tune clustering hyperparameters and save ranked results."
     )
-
     parser.add_argument(
         "--config",
         default="config/default.yaml",
@@ -85,36 +128,85 @@ def parse_args():
     parser.add_argument(
         "--k-list",
         default=None,
-        help="Comma-separated k values to evaluate, e.g. 4,5 or 3,4,5,6",
+        help="Comma-separated k values or YAML-provided list",
     )
     parser.add_argument(
         "--dealer",
         default=None,
         help="Tune using only one dealer (optional)",
     )
-
     return parser.parse_args()
+
+
+def parse_k_values(raw_k_list) -> list[int]:
+    """
+    Normalize the candidate `k` values into a list of integers.
+
+    What this function handles
+    --------------------------
+    The project config or CLI may supply candidate values in different forms:
+    - a Python/YAML list like [3, 4, 5]
+    - a comma-separated string like "3,4,5"
+
+    This helper converts either form into a consistent list of integers.
+
+    Why this matters
+    ----------------
+    Keeping input parsing separate from the tuning logic makes the workflow
+    easier to read and less error-prone.
+
+    Parameters
+    ----------
+    raw_k_list : list or str
+        Candidate cluster counts supplied by config or CLI.
+
+    Returns
+    -------
+    list[int]
+        Normalized list of candidate k values.
+
+    Raises
+    ------
+    TypeError
+        If the value is neither a list nor a comma-separated string.
+    """
+    if isinstance(raw_k_list, list):
+        return [int(x) for x in raw_k_list]
+
+    if isinstance(raw_k_list, str):
+        return [int(x.strip()) for x in raw_k_list.split(",") if x.strip()]
+
+    raise TypeError("candidate_k_list must be a list or comma-separated string")
 
 
 def main():
     """
-    Main tuning workflow.
+    Run the full tuning workflow.
 
-    Steps
-    -----
-    1. Load engineered features data
-    2. Try each k in the candidate list
-    3. Train temporary dealer-specific pipelines for evaluation
-    4. Compute average clustering metrics across dealers
-    5. Save a ranked tuning results table
+    Workflow
+    --------
+    1. Read command-line arguments
+    2. Load project configuration
+    3. Read the engineered feature dataset
+    4. Determine which candidate k values to evaluate
+    5. Loop through each candidate k
+    6. Train temporary dealer-specific pipelines
+    7. Compute clustering metrics for each dealer
+    8. Average metrics across dealers
+    9. Save a ranked tuning results table
+
+    Why this structure is useful
+    ----------------------------
+    This keeps tuning separate from deployment.
+    The team can compare many candidates first, then later choose one
+    intentionally in `promote_models.py`.
     """
     args = parse_args()
     cfg = load_config(args.config)
 
-    # ---------------------------------------------------------------
-    # Config values and paths
-    # ---------------------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Resolve paths and config values
+    # ------------------------------------------------------------------
     data_path = args.data or cfg["paths"]["features_data"]
     tuning_dir = cfg["paths"].get("tuning_dir", "outputs/tuning")
 
@@ -125,27 +217,26 @@ def main():
     quantile_n = int(cfg["training"].get("quantile_n", 1000))
 
     raw_k_list = args.k_list or cfg["tuning"]["candidate_k_list"]
-    k_list = [int(x.strip()) for x in raw_k_list.split(",") if x.strip()]
+    k_list = parse_k_values(raw_k_list)
 
     os.makedirs(tuning_dir, exist_ok=True)
 
-    # ---------------------------------------------------------------
-    # MLflow setup
-    # ---------------------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Configure MLflow tracking
+    # ------------------------------------------------------------------
     mlflow.set_tracking_uri(cfg["mlflow"]["tracking_uri"])
     mlflow.set_experiment(cfg["mlflow"]["experiment_name"])
 
-    # ---------------------------------------------------------------
-    # Load data
-    # ---------------------------------------------------------------
-
+    # ------------------------------------------------------------------
+    # Load engineered feature data
+    # ------------------------------------------------------------------
     print(f"Loading features data from {data_path} ...")
     df = pd.read_csv(data_path)
 
     if dealer_col not in df.columns:
         raise KeyError(f"Dealer column '{dealer_col}' not found in {data_path}")
 
+    # Optional debug mode: tune using only one dealer.
     if args.dealer is not None:
         df = df[df[dealer_col].astype(str) == str(args.dealer)]
         if df.empty:
@@ -154,10 +245,9 @@ def main():
     dealers = sorted(df[dealer_col].astype(str).unique().tolist())
     print(f"Dealers used for tuning: {dealers}")
 
-    # ---------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Evaluate candidate k values
-    # ---------------------------------------------------------------
-
+    # ------------------------------------------------------------------
     results = []
 
     for k in k_list:
@@ -170,14 +260,25 @@ def main():
             mlflow.log_param("n_feature_cols", len(feature_cols))
 
             all_metrics = []
+            dealers_used = 0
+            skipped_dealers = []
 
+            # ----------------------------------------------------------
+            # Evaluate this candidate k across all dealers
+            # ----------------------------------------------------------
             for dealer in dealers:
                 ddf = df[df[dealer_col].astype(str) == dealer].copy()
                 if ddf.empty:
                     continue
 
-                # Keep X as a DataFrame so feature names are preserved.
-                X = ddf[feature_cols].copy().astype(float)
+                # Reuse the same feature-cleaning logic from train.py
+                # so tuning and training stay aligned.
+                X, _ = prepare_feature_matrix(ddf, feature_cols)
+
+                # Skip dealers that do not have enough valid rows for this k.
+                if len(X) < max(2, k):
+                    skipped_dealers.append(dealer)
+                    continue
 
                 pipeline = build_pipeline(
                     k=k,
@@ -185,50 +286,66 @@ def main():
                     quantile_n=quantile_n,
                 )
 
-                # QuantileTransformer requires n_quantiles <= n_samples.
-                n_samples = len(X)
-                pipeline.named_steps["scaler"].n_quantiles = min(
-                    pipeline.named_steps["scaler"].n_quantiles,
-                    max(10, n_samples),
+                # QuantileTransformer must not request more quantiles
+                # than there are rows in the training sample.
+                pipeline.named_steps["scaler"].n_quantiles = max(
+                    2,
+                    min(quantile_n, len(X)),
                 )
 
-                # Fit and predict using the DataFrame directly.
+                # Fit a temporary model for evaluation.
                 labels = pipeline.fit_predict(X)
 
-                # Transform the same DataFrame for metric calculation.
+                # Transform the same inputs to compute clustering metrics.
                 X_scaled = pipeline.named_steps["scaler"].transform(X)
 
                 metrics = compute_metrics(X_scaled, labels)
                 all_metrics.append(metrics)
+                dealers_used += 1
 
-            avg_sil = pd.Series([m["silhouette"] for m in all_metrics]).mean()
-            avg_cal = pd.Series([m["calinski_harabasz"] for m in all_metrics]).mean()
-            avg_dav = pd.Series([m["davies_bouldin"] for m in all_metrics]).mean()
+            # ----------------------------------------------------------
+            # Aggregate results for this candidate k
+            # ----------------------------------------------------------
+            avg_sil = (
+                pd.Series([m["silhouette"] for m in all_metrics]).mean()
+                if all_metrics else float("nan")
+            )
+            avg_cal = (
+                pd.Series([m["calinski_harabasz"] for m in all_metrics]).mean()
+                if all_metrics else float("nan")
+            )
+            avg_dav = (
+                pd.Series([m["davies_bouldin"] for m in all_metrics]).mean()
+                if all_metrics else float("nan")
+            )
 
             mlflow.log_metric("silhouette", float(avg_sil))
             mlflow.log_metric("calinski_harabasz", float(avg_cal))
             mlflow.log_metric("davies_bouldin", float(avg_dav))
+            mlflow.log_param("dealers_used", dealers_used)
+            mlflow.log_param("skipped_dealers_count", len(skipped_dealers))
 
+            # Save the summary row for this candidate.
             results.append(
                 {
                     "k": k,
                     "silhouette": float(avg_sil),
                     "calinski_harabasz": float(avg_cal),
                     "davies_bouldin": float(avg_dav),
-                    "dealers_used": len(dealers),
+                    "dealers_used": dealers_used,
+                    "skipped_dealers_count": len(skipped_dealers),
                 }
             )
 
-    # ---------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Save ranked tuning results
-    # ---------------------------------------------------------------
-
+    # ------------------------------------------------------------------
     if not results:
         raise ValueError("No tuning results were generated.")
 
     results_df = pd.DataFrame(results).sort_values(
-        by=["silhouette", "davies_bouldin"],
-        ascending=[False, True],
+        by=["silhouette", "davies_bouldin", "calinski_harabasz"],
+        ascending=[False, True, False],
     )
 
     tuning_results_path = os.path.join(tuning_dir, "tuning_results.csv")
@@ -236,7 +353,7 @@ def main():
 
     print(f"\nSaved tuning results to: {tuning_results_path}")
     print("Done.")
-    print("Next step: use promote_models.py to promote a selected k into v1, v2, or v3.")
+    print("Next step: use promote_models.py to promote a selected k into a deployment version.")
 
 
 if __name__ == "__main__":
