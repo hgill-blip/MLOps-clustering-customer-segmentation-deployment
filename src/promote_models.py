@@ -2,116 +2,88 @@
 promote_models.py
 -----------------
 
-Promote selected clustering configurations into deployment version folders.
-
 Purpose
 -------
-This module takes tuning results or a manually chosen `k` value and turns that
-selection into deployment-ready model versions such as:
+Turn a selected clustering configuration into a deployment-ready model version.
 
+What this module does
+---------------------
+This module sits between model tuning and model serving.
+
+It takes either:
+- a chosen value of `k`, or
+- a ranked tuning result from `tuning_results.csv`
+
+and converts that selection into a versioned deployment folder such as:
 - models/v1/
 - models/v2/
 - models/v3/
 
-It sits between tuning and serving:
+For each promoted version, it:
+- loads the engineered feature dataset
+- trains one dealer-specific clustering pipeline per dealer
+- saves those pipelines into the selected version folder
+- writes a deployment summary CSV
+- updates a central registry file so the team can track what each version contains
 
-1. `tune.py` compares candidate hyperparameters and saves ranked results
-2. `promote_models.py` selects one or more candidates for deployment
-3. `app.py` serves those versioned models through the API
+Why this module exists
+----------------------
+Tuning and deployment are related, but they are not the same thing.
 
-Why this exists
----------------
-Tuning and deployment are related, but they are not the same task.
+`tune.py` answers:
+- "Which candidate values of `k` performed best?"
 
-- `tune.py` explores many candidate settings
-- `promote_models.py` intentionally selects and labels deployed versions
+`promote_models.py` answers:
+- "Which one are we actually choosing to deploy?"
+- "What should that deployment be called?"
+- "Which dealer models belong to that deployment version?"
 
-Separating these steps makes the workflow easier to understand, maintain,
-and extend.
+Separating these responsibilities helps the team:
+- compare candidate models without changing deployment state
+- intentionally choose what becomes a deployed version
+- keep a clean record of version history
 
-Versioning behavior
--------------------
-This module supports two deployment patterns:
+How this module fits into the pipeline
+--------------------------------------
+The project workflow is organized into stages:
 
-1. Bootstrap mode
-   If no version folders exist yet and you do not pass `--version`,
-   the script creates the first two deployment versions in one run using
-   ranks defined in `config/default.yaml`:
+1. preprocess.py
+   Clean the raw source data
 
-   - v1 uses `bootstrap_v1_rank`
-   - v2 uses `bootstrap_v2_rank`
+2. feature_engineering.py
+   Build the clustering feature table
 
-2. Chronological mode
-   After bootstrap, running the script again without `--version` creates
-   the next version automatically:
+3. train.py
+   Train dealer-specific clustering pipelines for experimentation
 
-   - next run -> v3
-   - next run -> v4
-   - and so on
+4. tune.py
+   Compare candidate `k` values
 
-You can still override this behavior with an explicit label such as
-`--version v2`.
+5. promote_models.py
+   Select one candidate and package it as a versioned deployment
 
-What this script does
----------------------
-For each promoted deployment version, this script:
+6. app.py
+   Load promoted versions and serve them through the API
 
-1. loads the engineered features data
-2. determines which `k` value to promote
-3. determines which version label to create
-4. trains one dealer-specific pipeline per dealer
-5. saves the pipelines into `models/<version>/`
-6. writes a deployment summary CSV into that version folder
-7. updates `models/registry.csv`
+Design choices
+--------------
+This module focuses on deployment packaging and version management.
 
-Config values used
-------------------
-This module expects the YAML config to define values such as:
+It does not:
+- expose endpoints
+- return API predictions
+- compare many candidates at once like tune.py
 
-paths:
-  features_data: data/features/go_auto_features.csv
-  models_dir: models
-  tuning_results: outputs/tuning/tuning_results.csv
-
-tuning:
-  bootstrap_v1_rank: 2
-  bootstrap_v2_rank: 1
-
-Typical usage
--------------
-Bootstrap the first two deployment versions:
-    python src/promote_models.py
-
-Create the next chronological version from the top-ranked tuning result:
-    python src/promote_models.py --rank 1
-
-Create the next chronological version from a manual k value:
-    python src/promote_models.py --k 6
-
-Promote into a specific version explicitly:
-    python src/promote_models.py --version v3 --k 6
-
-Overwrite an existing version:
-    python src/promote_models.py --version v2 --rank 1 --force
-
-What changed from the earlier version
--------------------------------------
-Compared with the earlier version of this module, this version now:
-
-1. supports bootstrap creation of both v1 and v2 in a single first run
-2. reads bootstrap ranks from YAML instead of hard-coding them
-3. defaults to chronological versioning after bootstrap
-4. keeps explicit `--version` support for manual overrides
-5. includes clearer function-level documentation and student-friendly comments
+Instead, it creates the deployment artifacts that `app.py` will later serve.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
+import pickle
 import re
 import shutil
-import argparse
-import pickle
 from pathlib import Path
 
 import pandas as pd
@@ -122,18 +94,25 @@ except ModuleNotFoundError:
     from utils.config import load_config
 
 try:
-    from src.train import build_pipeline, safe_name
+    from src.train import build_pipeline, prepare_feature_matrix, safe_name
 except ModuleNotFoundError:
-    from train import build_pipeline, safe_name
+    from train import build_pipeline, prepare_feature_matrix, safe_name
 
-
-# -------------------------------------------------------------------
-# Argument parsing
-# -------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     """
     Parse command-line arguments for model promotion.
+
+    Why this exists
+    ---------------
+    The team may promote models in several different ways, for example:
+    - choose a specific deployment version name
+    - promote a manually selected `k`
+    - promote the top-ranked tuning result
+    - overwrite an existing version during testing
+    - promote only one dealer for debugging
+
+    This CLI makes those workflows possible without editing source code.
 
     Returns
     -------
@@ -143,84 +122,82 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Promote clustering configurations into deployment versions."
     )
-
     parser.add_argument(
         "--config",
         default="config/default.yaml",
         help="Path to YAML config file.",
     )
-
     parser.add_argument(
         "--version",
         default=None,
-        help=(
-            "Optional explicit deployment version label, e.g. v1, v2, v3. "
-            "If omitted, bootstrap or chronological versioning is used."
-        ),
+        help="Optional explicit deployment version label, e.g. v1, v2.",
     )
-
     parser.add_argument(
         "--k",
         type=int,
         default=None,
-        help="Specific k value to promote. If omitted, uses tuning results.",
+        help="Specific k value to promote.",
     )
-
     parser.add_argument(
         "--rank",
         type=int,
         default=1,
-        help=(
-            "1-based rank from tuning_results.csv to promote when --k is not "
-            "provided. rank=1 means the top tuning result."
-        ),
+        help="1-based rank from tuning_results.csv to promote.",
     )
-
     parser.add_argument(
         "--tuning-results",
         default=None,
         help="Override path to tuning_results.csv.",
     )
-
     parser.add_argument(
         "--models-dir",
         default=None,
         help="Override root models directory.",
     )
-
+    parser.add_argument(
+        "--data",
+        default=None,
+        help="Override features dataset path.",
+    )
     parser.add_argument(
         "--dealer",
         default=None,
         help="Promote only one dealer (exact match), optional.",
     )
-
     parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite the target version folder if it already exists.",
     )
-
     return parser.parse_args()
 
-
-# -------------------------------------------------------------------
-# Resolution helpers
-# -------------------------------------------------------------------
 
 def get_tuning_results_path(args: argparse.Namespace, cfg: dict) -> str:
     """
     Resolve the path to the tuning results CSV.
 
-    Priority
-    --------
-    1. Use --tuning-results if provided
-    2. Otherwise use cfg['paths']['tuning_results']
-    3. Fall back to outputs/tuning/tuning_results.csv
+    Resolution order
+    ----------------
+    1. Use the CLI override if provided
+    2. Otherwise use the config value
+    3. Otherwise fall back to the default project location
+
+    Why this helper exists
+    ----------------------
+    Keeping path resolution in one place makes the rest of the module easier
+    to read and avoids repeating the same logic in multiple functions.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed command-line arguments.
+    cfg : dict
+        Loaded project configuration.
 
     Returns
     -------
     str
-        Path to tuning_results.csv.
+        Path to `tuning_results.csv`.
     """
     return args.tuning_results or cfg["paths"].get(
         "tuning_results",
@@ -230,26 +207,32 @@ def get_tuning_results_path(args: argparse.Namespace, cfg: dict) -> str:
 
 def get_existing_versions(models_root: Path) -> list[int]:
     """
-    Return all numeric deployment versions currently present.
+    Find the numeric deployment versions already present in the models folder.
 
     Example
     -------
-    If models_root contains:
+    If the models folder contains:
         models/v1
         models/v2
+        models/v5
 
     this function returns:
-        [1, 2]
+        [1, 2, 5]
+
+    Why this matters
+    ----------------
+    The project supports chronological versioning. To create the next version
+    automatically, the script first needs to know which versions already exist.
 
     Parameters
     ----------
-    models_root : Path
+    models_root : pathlib.Path
         Root models directory.
 
     Returns
     -------
     list[int]
-        Sorted list of existing version numbers.
+        Sorted numeric version list.
     """
     existing_versions: list[int] = []
 
@@ -265,63 +248,82 @@ def get_existing_versions(models_root: Path) -> list[int]:
 
 def resolve_next_version_label(models_root: Path) -> str:
     """
-    Determine the next chronological version label.
+    Determine the next chronological deployment label.
 
-    Rules
-    -----
-    - If no versions exist, return v1
-    - If v1 exists, return v2
-    - If v1 and v2 exist, return v3
-    - and so on
+    Behavior
+    --------
+    - If no versions exist, return `v1`
+    - Otherwise return one higher than the current maximum
+
+    Why this exists
+    ---------------
+    This allows the project to grow versions over time without manually
+    specifying every new label.
 
     Parameters
     ----------
-    models_root : Path
+    models_root : pathlib.Path
         Root models directory.
 
     Returns
     -------
     str
-        Next version label such as v1, v2, v3.
+        Next version label such as `v1`, `v2`, or `v3`.
     """
     existing_versions = get_existing_versions(models_root)
-
     if not existing_versions:
         return "v1"
-
     return f"v{max(existing_versions) + 1}"
 
 
 def resolve_k_from_rank(rank: int, tuning_results_path: str) -> tuple[int, str]:
     """
-    Resolve a k value directly from a given tuning rank.
+    Select a k value from the ranked tuning results table.
+
+    What this does
+    --------------
+    Reads `tuning_results.csv` and picks the row corresponding to the
+    requested 1-based rank.
+
+    Example
+    -------
+    - rank=1 -> top row
+    - rank=2 -> second row
+
+    Why this matters
+    ----------------
+    This allows the team to promote a model configuration based on the
+    evidence generated by `tune.py` rather than entering `k` manually.
 
     Parameters
     ----------
     rank : int
-        1-based tuning rank.
+        1-based rank to select.
     tuning_results_path : str
-        Path to tuning_results.csv.
+        Path to the tuning results table.
 
     Returns
     -------
     tuple[int, str]
-        Selected k value and a text label describing the source.
+        Selected k value and a human-readable source label.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the tuning results file does not exist.
+    ValueError
+        If the file is empty or the rank is invalid.
     """
     if not os.path.exists(tuning_results_path):
-        raise FileNotFoundError(
-            f"Tuning results file not found: {tuning_results_path}"
-        )
+        raise FileNotFoundError(f"Tuning results file not found: {tuning_results_path}")
 
     results_df = pd.read_csv(tuning_results_path)
-
     if results_df.empty:
         raise ValueError("Tuning results file is empty.")
 
     if rank < 1 or rank > len(results_df):
         raise ValueError(
-            f"Requested rank {rank} is out of range. "
-            f"Valid ranks are 1 to {len(results_df)}."
+            f"Requested rank {rank} is out of range. Valid ranks are 1 to {len(results_df)}."
         )
 
     selected_row = results_df.iloc[rank - 1]
@@ -332,22 +334,27 @@ def resolve_k(args: argparse.Namespace, cfg: dict) -> tuple[int, str]:
     """
     Resolve the k value to promote.
 
-    Priority
-    --------
-    1. Use --k if provided
-    2. Otherwise, read tuning_results.csv and use --rank
+    Resolution order
+    ----------------
+    1. Use `--k` if provided
+    2. Otherwise look up the chosen rank in `tuning_results.csv`
+
+    Why this helper exists
+    ----------------------
+    It separates selection logic from promotion logic, which makes the
+    workflow easier to read and maintain.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed CLI arguments.
     cfg : dict
-        Loaded YAML configuration.
+        Loaded project configuration.
 
     Returns
     -------
     tuple[int, str]
-        (k_value, source_description)
+        Selected k value and a label describing where it came from.
     """
     if args.k is not None:
         return int(args.k), "manual"
@@ -356,31 +363,38 @@ def resolve_k(args: argparse.Namespace, cfg: dict) -> tuple[int, str]:
     return resolve_k_from_rank(args.rank, tuning_results_path)
 
 
-# -------------------------------------------------------------------
-# Filesystem and training helpers
-# -------------------------------------------------------------------
-
 def prepare_version_dir(version_dir: Path, force: bool) -> None:
     """
-    Prepare the target version directory.
+    Create or reset the target deployment version directory.
+
+    Behavior
+    --------
+    - If the folder does not exist, create it
+    - If it exists and `force=False`, raise an error
+    - If it exists and `force=True`, delete and recreate it
+
+    Why this matters
+    ----------------
+    Deployment versions should be explicit and reproducible.
+    This helper prevents accidental overwrites unless the user intentionally
+    requests one.
 
     Parameters
     ----------
-    version_dir : Path
-        Folder such as models/v1.
+    version_dir : pathlib.Path
+        Version folder such as `models/v2`.
     force : bool
-        Whether to overwrite the folder if it already exists.
+        Whether to overwrite an existing folder.
 
     Raises
     ------
     FileExistsError
-        If the folder already exists and force=False.
+        If the folder exists and overwrite is not allowed.
     """
     if version_dir.exists():
         if not force:
             raise FileExistsError(
-                f"Target version folder already exists: {version_dir}\n"
-                "Use --force to overwrite it."
+                f"Target version folder already exists: {version_dir}\nUse --force to overwrite it."
             )
         shutil.rmtree(version_dir)
 
@@ -397,29 +411,44 @@ def train_and_save_models(
     quantile_n: int,
 ) -> list[dict]:
     """
-    Train and save one dealer-specific pipeline per dealer.
+    Train and save one dealer-specific pipeline per dealer for a deployment version.
+
+    What this function does
+    -----------------------
+    For each dealer in the input dataset, this helper:
+    1. filters the dataset to that dealer
+    2. prepares the numeric feature matrix
+    3. skips dealers without enough valid rows
+    4. trains a clustering pipeline using the chosen `k`
+    5. saves the pipeline into the target version folder
+    6. records a summary row describing the saved artifact
+
+    Why this matters
+    ----------------
+    The deployment version is not a single global model in this project.
+    It is a collection of dealer-specific models grouped under one version label.
 
     Parameters
     ----------
     df : pandas.DataFrame
-        Engineered features dataset.
+        Engineered feature dataset.
     dealer_col : str
         Name of the dealer column.
     feature_cols : list[str]
-        Clustering feature columns.
-    version_dir : Path
-        Output folder such as models/v2.
+        Clustering feature columns used for model input.
+    version_dir : pathlib.Path
+        Target deployment folder such as `models/v1`.
     k : int
-        Number of clusters to use.
+        Cluster count to use for every dealer model in this promotion.
     random_state : int
-        Random seed.
+        Random seed for reproducibility.
     quantile_n : int
-        QuantileTransformer setting.
+        Initial quantile count for the scaler.
 
     Returns
     -------
     list[dict]
-        Summary rows describing the saved models.
+        Summary rows describing the saved dealer models.
     """
     summary_rows: list[dict] = []
 
@@ -430,8 +459,15 @@ def train_and_save_models(
         if ddf.empty:
             continue
 
-        # Keep X as a DataFrame so feature names are preserved.
-        X = ddf[feature_cols].copy().astype(float)
+        X, ddf_valid = prepare_feature_matrix(ddf, feature_cols)
+
+        # Skip dealers that do not have enough usable data for this k.
+        if len(X) < max(2, k):
+            print(
+                f"Skipping dealer '{dealer}' because valid rows={len(X)} "
+                f"is less than required={max(2, k)}"
+            )
+            continue
 
         pipeline = build_pipeline(
             k=k,
@@ -439,13 +475,8 @@ def train_and_save_models(
             quantile_n=quantile_n,
         )
 
-        # QuantileTransformer requires n_quantiles <= n_samples.
-        n_samples = len(X)
-        pipeline.named_steps["scaler"].n_quantiles = min(
-            pipeline.named_steps["scaler"].n_quantiles,
-            max(10, n_samples),
-        )
-
+        # Keep the scaler compatible with the actual number of rows.
+        pipeline.named_steps["scaler"].n_quantiles = max(2, min(quantile_n, len(X)))
         pipeline.fit(X)
 
         dealer_safe = safe_name(dealer)
@@ -463,7 +494,7 @@ def train_and_save_models(
                 "dealer_safe": dealer_safe,
                 "k": k,
                 "model_file": model_file,
-                "rows_used": len(ddf),
+                "rows_used": len(ddf_valid),
             }
         )
 
@@ -472,13 +503,27 @@ def train_and_save_models(
 
 def save_version_summary(summary_rows: list[dict], version_dir: Path) -> None:
     """
-    Save a deployment summary CSV inside the version folder.
+    Save a summary table describing the dealer models included in one deployment version.
+
+    What this file contains
+    -----------------------
+    The summary CSV records, for each dealer:
+    - original dealer name
+    - file-safe dealer key
+    - chosen k
+    - saved model filename
+    - number of rows used in training
+
+    Why this matters
+    ----------------
+    This gives the team a human-readable record of what a version contains
+    without needing to inspect pickle files manually.
 
     Parameters
     ----------
     summary_rows : list[dict]
         Per-dealer model summary rows.
-    version_dir : Path
+    version_dir : pathlib.Path
         Target version folder.
     """
     summary_path = version_dir / "deployment_summary.csv"
@@ -495,22 +540,39 @@ def update_registry(
     notes: str = "",
 ) -> None:
     """
-    Append or replace a version entry in models/registry.csv.
+    Update the central deployment registry.
+
+    What this registry tracks
+    -------------------------
+    The registry provides a compact version history, including:
+    - version label
+    - selected k
+    - where that choice came from
+    - how many dealer models were included
+    - optional notes
+
+    Why this matters
+    ----------------
+    Over time, the project may accumulate several deployment versions.
+    The registry makes it easier to answer questions such as:
+    - What does v2 contain?
+    - Was v3 promoted manually or from tuning results?
+    - How many dealers were successfully included?
 
     Parameters
     ----------
-    registry_path : Path
-        Path to the registry CSV.
+    registry_path : pathlib.Path
+        Path to `registry.csv`.
     version : str
-        Version label, e.g. v1, v2, v3.
+        Deployment version label.
     k : int
         Selected cluster count.
     source : str
-        Where the selection came from, e.g. manual or tuning_rank_1.
+        Source of the selection, such as `manual` or `tuning_rank_1`.
     dealers_count : int
-        Number of dealer models saved.
-    notes : str
-        Optional free-text notes.
+        Number of dealer models saved in this version.
+    notes : str, default=""
+        Optional description or comment.
     """
     columns = ["version", "k", "source", "dealers_count", "notes"]
 
@@ -518,9 +580,8 @@ def update_registry(
     if registry_path.exists():
         existing = pd.read_csv(registry_path).to_dict(orient="records")
 
-    # Replace any existing row for the same version.
+    # Replace any prior row for the same version label.
     existing = [row for row in existing if row.get("version") != version]
-
     existing.append(
         {
             "version": version,
@@ -532,15 +593,16 @@ def update_registry(
     )
 
     registry_df = pd.DataFrame(existing, columns=columns)
-    registry_df = registry_df.sort_values("version")
+
+    # Sort numerically by version number instead of alphabetically.
+    registry_df["_version_num"] = (
+        registry_df["version"].astype(str).str.extract(r"(\d+)").fillna(0).astype(int)
+    )
+    registry_df = registry_df.sort_values("_version_num").drop(columns="_version_num")
     registry_df.to_csv(registry_path, index=False)
 
     print(f"Updated registry: {registry_path}")
 
-
-# -------------------------------------------------------------------
-# Promotion workflows
-# -------------------------------------------------------------------
 
 def promote_one_version(
     *,
@@ -557,34 +619,48 @@ def promote_one_version(
     force: bool,
 ) -> None:
     """
-    Promote one selected configuration into one deployment version.
+    Promote one selected clustering configuration into one deployment version.
 
-    This function is the core deployment step for a single version label.
+    What this function does
+    -----------------------
+    This is the core deployment step. It:
+    1. prepares the target version folder
+    2. trains and saves one dealer model per dealer
+    3. writes the deployment summary
+    4. updates the central registry
+
+    Why this helper exists
+    ----------------------
+    It encapsulates the complete workflow for one deployment version,
+    making it reusable for:
+    - normal chronological promotion
+    - explicit version promotion
+    - bootstrap creation of v1 and v2
 
     Parameters
     ----------
     df : pandas.DataFrame
-        Engineered features dataset.
+        Engineered feature dataset.
     dealer_col : str
-        Name of the dealer column.
+        Dealer column name.
     feature_cols : list[str]
-        Clustering feature columns.
-    models_root : Path
+        Model input feature columns.
+    models_root : pathlib.Path
         Root models directory.
-    registry_path : Path
+    registry_path : pathlib.Path
         Path to registry.csv.
     version : str
-        Deployment version label such as v1 or v3.
+        Deployment version label such as `v1`.
     k : int
-        Chosen number of clusters.
+        Selected cluster count.
     source : str
-        Where the selected k came from.
+        Description of how k was chosen.
     random_state : int
         Random seed.
     quantile_n : int
-        QuantileTransformer setting.
+        Initial scaler quantile setting.
     force : bool
-        Whether to overwrite an existing version directory.
+        Whether to overwrite an existing version folder.
     """
     version_dir = models_root / version
 
@@ -601,6 +677,12 @@ def promote_one_version(
         random_state=random_state,
         quantile_n=quantile_n,
     )
+
+    if not summary_rows:
+        raise ValueError(
+            f"No dealer models were saved for version '{version}'. "
+            "Check dealer sample sizes and features."
+        )
 
     save_version_summary(summary_rows, version_dir)
 
@@ -629,40 +711,51 @@ def bootstrap_initial_versions(
     bootstrap_v2_rank: int,
 ) -> None:
     """
-    Bootstrap the first two deployment versions in one run.
+    Create the first two deployment versions in a single run.
 
-    Rules
-    -----
-    The ranks used for bootstrap come from YAML config, for example:
+    Why bootstrap exists
+    --------------------
+    In this project, the first deployment setup may intentionally create:
+    - v1 from one ranked tuning result
+    - v2 from another ranked tuning result
 
-    tuning:
-      bootstrap_v1_rank: 2
-      bootstrap_v2_rank: 1
+    This allows the team to stand up two API versions immediately and compare
+    them through the serving layer.
+
+    Example behavior
+    ----------------
+    If the config defines:
+        bootstrap_v1_rank: 2
+        bootstrap_v2_rank: 1
+
+    then:
+    - v1 uses the second-best tuning result
+    - v2 uses the top-ranked tuning result
 
     Parameters
     ----------
     df : pandas.DataFrame
-        Engineered features dataset.
+        Engineered feature dataset.
     dealer_col : str
-        Name of the dealer column.
+        Dealer column name.
     feature_cols : list[str]
         Clustering feature columns.
-    models_root : Path
+    models_root : pathlib.Path
         Root models directory.
-    registry_path : Path
+    registry_path : pathlib.Path
         Path to registry.csv.
     tuning_results_path : str
         Path to tuning_results.csv.
     random_state : int
         Random seed.
     quantile_n : int
-        QuantileTransformer setting.
+        Initial scaler quantile setting.
     force : bool
         Whether to overwrite existing folders.
     bootstrap_v1_rank : int
-        Rank to use for v1 during bootstrap.
+        Ranked result to use for v1.
     bootstrap_v2_rank : int
-        Rank to use for v2 during bootstrap.
+        Ranked result to use for v2.
     """
     v1_k, v1_source = resolve_k_from_rank(bootstrap_v1_rank, tuning_results_path)
     v2_k, v2_source = resolve_k_from_rank(bootstrap_v2_rank, tuning_results_path)
@@ -701,27 +794,39 @@ def bootstrap_initial_versions(
     )
 
 
-# -------------------------------------------------------------------
-# Main workflow
-# -------------------------------------------------------------------
-
 def main() -> None:
     """
-    Main promotion workflow.
+    Run the full promotion workflow.
 
-    Behavior
+    Promotion behavior
+    ------------------
+    This script supports three main modes:
+
+    1. Bootstrap mode
+       If no version folders exist and no explicit version is supplied,
+       create both v1 and v2 in one run.
+
+    2. Chronological mode
+       If versions already exist and no explicit version is supplied,
+       create the next version automatically, such as v3 or v4.
+
+    3. Explicit mode
+       If `--version` is supplied, create or overwrite that specific version.
+
+    Workflow
     --------
-    - If no version folders exist and no explicit --version is provided:
-      bootstrap both v1 and v2 in one run using YAML-defined ranks.
-    - If versions already exist and no explicit --version is provided:
-      create the next chronological version.
-    - If --version is provided:
-      create or overwrite that exact version.
+    1. Read CLI arguments
+    2. Load project configuration
+    3. Read engineered feature data
+    4. Determine the target version label
+    5. Determine which k value to promote
+    6. Train and save dealer-specific models for that version
+    7. Write summary and registry artifacts
     """
     args = parse_args()
     cfg = load_config(args.config)
 
-    data_path = cfg["paths"]["features_data"]
+    data_path = args.data or cfg["paths"]["features_data"]
     models_root = Path(args.models_dir or cfg["paths"].get("models_dir", "models"))
     models_root.mkdir(parents=True, exist_ok=True)
 
@@ -743,6 +848,7 @@ def main() -> None:
     if dealer_col not in df.columns:
         raise KeyError(f"Dealer column '{dealer_col}' not found in {data_path}")
 
+    # Optional debug mode: promote only one dealer.
     if args.dealer is not None:
         df = df[df[dealer_col].astype(str) == str(args.dealer)]
         if df.empty:
@@ -750,7 +856,7 @@ def main() -> None:
 
     existing_versions = get_existing_versions(models_root)
 
-    # First run with no explicit version: create v1 and v2 together.
+    # First-time bootstrap behavior.
     if args.version is None and not existing_versions:
         bootstrap_initial_versions(
             df=df,
@@ -791,3 +897,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    
