@@ -4,7 +4,7 @@ paths:
   raw_data: data/raw/dummy_dealership.csv
   processed_data: data/processed/processed_data.csv
   features_data: data/features/go_auto_features.csv
-  model: models/model.pkl
+  model_dir: models
 
 
 features:
