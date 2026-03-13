@@ -104,13 +104,10 @@ all:
 # Cleanup
 # ------------------------------------------------------------------
 
-# Remove the virtual environment only
-clean:
-	rm -rf .venv
+.PHONY: clean clean-all
 
-# Remove generated environments, caches, and pipeline artifacts
-clean-all:
-	rm -rf .venv
+# Remove generated caches and pipeline artifacts, but keep the venv
+clean:
 	rm -rf __pycache__
 	rm -rf .pytest_cache
 	rm -rf mlruns
@@ -120,3 +117,7 @@ clean-all:
 	rm -f models/registry.csv
 	rm -f data/processed/*.csv
 	rm -f data/features/*.csv
+
+# Remove everything, including the virtual environment
+clean-all: clean
+	rm -rf .venv
