@@ -1,19 +1,64 @@
-# Default configuration for the go auto customer segmentation project 
+# config/default.yaml
+# -------------------
+#
+# Purpose
+# -------
+# Central configuration file for the Go Auto customer segmentation project.
+#
+# What this file controls
+# -----------------------
+# This file stores the shared settings used across the project, including:
+# - input and output file paths
+# - identifier columns
+# - clustering feature columns
+# - training parameters
+# - tuning settings
+# - MLflow tracking settings
+#
+# Why this file exists
+# --------------------
+# Keeping project settings here makes it easier for the team to:
+# - update paths without editing Python code
+# - keep all modules aligned to the same feature list
+# - rerun the pipeline consistently across environments
+# - document how the system is wired together
 
 paths:
+  # Raw source data used by preprocess.py
   raw_data: data/raw/dummy_dealership.csv
+
+  # Cleaned dataset written by preprocess.py
   processed_data: data/processed/processed_data.csv
+
+  # Engineered feature table written by feature_engineering.py
   features_data: data/features/go_auto_features.csv
-  tuning_dir: outputs/tuning #new
-  tuning_results: outputs/tuning/tuning_results.csv #new
-  model_dir: models
+
+  # Folder used by train.py to save prediction outputs
+  predictions_dir: outputs/predictions
+
+  # Folder used by tune.py to save tuning results
+  tuning_dir: outputs/tuning
+
+  # Ranked tuning results file written by tune.py
+  tuning_results: outputs/tuning/tuning_results.csv
+
+  # Root folder for saved and promoted model versions
+  models_dir: models
+
+
+data:
+  # Dealer column used throughout training, tuning, promotion, and serving
+  dealer_col: dealer_name
 
 
 features:
+  # Identifier columns preserved in outputs for traceability
   id_cols:
     - vin
     - make
     - dealer_name
+
+  # Final engineered features used as model input for clustering
   clustering:
     - appointment_count
     - car_age
@@ -35,15 +80,32 @@ features:
 
 
 training:
+  # Default number of clusters for standard training runs
   k: 4
+
+  # Random seed for reproducibility
   random_state: 42
+
+  # Initial QuantileTransformer setting
   quantile_n: 1000
 
-tuning: #new
+
+tuning:
+  # Candidate k values evaluated by tune.py
+  # Can be a comma-separated string or a YAML list
   candidate_k_list: "4,5"
+
+  # Bootstrap behavior for the first deployment versions
+  # Example:
+  # - v1 uses the 2nd-ranked tuning result
+  # - v2 uses the 1st-ranked tuning result
   bootstrap_v1_rank: 2
   bootstrap_v2_rank: 1
 
-mlflow: 
-  tracking_uri: mlruns 
+
+mlflow:
+  # Local MLflow tracking folder
+  tracking_uri: mlruns
+
+  # Experiment name used for clustering runs
   experiment_name: clustering_customer_segmentation_goauto
