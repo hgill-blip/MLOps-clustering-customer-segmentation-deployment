@@ -1,133 +1,332 @@
 """
-clustering_visuals.py — Create per-dealer clustering visuals and log them to MLflow.
+clustering_visuals.py
+---------------------
 
-Creates per dealer:
-- UMAP scatter plot colored by cluster 
-- Cluster summary table (count + mean of each feature per cluster) as CSV + PNG
-- Feature importance table (DecisionTree to determine importance) as CSV + PNG
+Purpose
+-------
+Generate visual and tabular artifacts that help the team interpret the
+dealer-specific clustering results for a promoted deployment version.
+
+What this module does
+---------------------
+This module reads the engineered feature table and a promoted deployment
+version, loads each dealer-specific clustering model, generates cluster
+assignments, and creates several interpretation artifacts for each dealer:
+
+- a 2D UMAP scatter plot colored by cluster
+- a cluster summary table showing average feature values by cluster
+- a feature-importance table using a decision tree to approximate which
+  features best separate the cluster labels
+
+These artifacts are saved as CSV and PNG files and also logged to MLflow.
+
+Why this module exists
+----------------------
+Clustering models do not come with a simple “accuracy” interpretation like
+many supervised models. That makes post-training inspection especially
+important.
+
+This module helps the team answer questions such as:
+- Do the clusters visually separate in reduced feature space?
+- How do the average feature values differ across clusters?
+- Which engineered features appear most important for distinguishing groups?
+
+Without this layer, the clustering results would be much harder to explain
+to teammates, instructors, or stakeholders.
+
+How this module fits into the pipeline
+--------------------------------------
+The project workflow is organized into stages:
+
+1. preprocess.py
+   Clean raw source data
+
+2. feature_engineering.py
+   Build the clustering feature table
+
+3. train.py / tune.py / promote_models.py
+   Train, compare, and package deployment-ready clustering versions
+
+4. app.py
+   Serve promoted versions through the API
+
+5. clustering_visuals.py
+   Create interpretation artifacts for promoted dealer-specific models
+
+Design choices
+--------------
+This module focuses on interpretation and communication.
+
+It does not:
+- create new deployment versions
+- expose predictions through the API
+- tune hyperparameters
+
+Instead, it helps the team inspect and explain what an already-promoted
+version is doing.
 """
 
-import argparse
-import os
-import re
-import pickle
-from typing import Optional, List
+from __future__ import annotations
 
+import argparse
+import pickle
+import re
+from pathlib import Path
+
+import matplotlib.colors as mcolors
+import matplotlib.pyplot as plt
+import mlflow
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib.colors as mcolors
-
-import mlflow
-from mlflow.tracking import MlflowClient
-
-from sklearn.tree import DecisionTreeClassifier
 import umap
+from sklearn.tree import DecisionTreeClassifier
 
-from utils.config import load_config
+try:
+    from src.train import prepare_feature_matrix
+except ModuleNotFoundError:
+    from train import prepare_feature_matrix
+
+try:
+    from src.utils.config import load_config
+except ModuleNotFoundError:
+    from utils.config import load_config
 
 
-# Changes the dealer names to lower case and no spaces -> helpful when saving the pkl files 
-def safe_name(s: str) -> str:
-    return str(s).strip().replace(" ", "_").lower()
+def safe_name(text: str) -> str:
+    """
+    Convert a dealer name into a filesystem-safe key.
 
-# CLI arguments 
+    Why this exists
+    ---------------
+    Dealer names are often human-readable, but output files and model files
+    are easier to manage when they use a consistent lowercase underscore style.
+
+    Example
+    -------
+    "Toyota on the Trail" -> "toyota_on_the_trail"
+
+    Parameters
+    ----------
+    text : str
+        Raw dealer name.
+
+    Returns
+    -------
+    str
+        File-safe dealer key.
+    """
+    return str(text).strip().replace(" ", "_").lower()
+
+
 def parse_args():
-    # create argument parser 
-    p = argparse.ArgumentParser(
-        description="Generate per-dealer clustering visuals from train.py outputs and log to MLflow.")
-    
-    p.add_argument("--config", default="config/default.yaml", help="Path to YAML config file")
-    return p.parse_args()
+    """
+    Parse command-line arguments for the clustering visuals workflow.
 
-# find the MLflow run ID for the dealer’s training run, so your visuals can be logged into the same run
-# return either a string (the run ID) or None if no run is found
-def find_dealer_run_id(client: MlflowClient, experiment_id: str, dealer: str, k: int) -> Optional[str]:
-    # mlflow search query 
-    filt = f'params.dealer = "{dealer}" and params.k = "{k}"'
-    runs = client.search_runs(
-        experiment_ids=[experiment_id],
-        filter_string=filt,
-        order_by=["attributes.start_time DESC"],
-        max_results=1,
+    Why this exists
+    ---------------
+    The team may want to visualize a specific promoted version rather than
+    always using the latest one. Command-line arguments make that flexible.
+
+    Returns
+    -------
+    argparse.Namespace
+        Parsed command-line arguments.
+    """
+    parser = argparse.ArgumentParser(
+        description="Generate per-dealer clustering visuals from promoted deployment models."
     )
-    return runs[0].info.run_id if runs else None
+    parser.add_argument(
+        "--config",
+        default="config/default.yaml",
+        help="Path to YAML config file",
+    )
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="Deployment version to visualize, e.g. v1 or v2",
+    )
+    return parser.parse_args()
 
-# umap viz function that takes the scaled features, cluster labels, dealer name, and output path for the PNG file; creates a UMAP scatter plot colored by cluster and saves it to the specified path
+
+def resolve_latest_version(models_root: Path) -> str:
+    """
+    Find the most recent promoted deployment version.
+
+    What this function does
+    -----------------------
+    Scans the models directory for folders named like:
+    - v1
+    - v2
+    - v3
+
+    and returns the highest version number.
+
+    Why this matters
+    ----------------
+    If the user does not specify a version explicitly, the visuals workflow
+    should use the latest promoted version by default.
+
+    Parameters
+    ----------
+    models_root : pathlib.Path
+        Root models directory.
+
+    Returns
+    -------
+    str
+        Latest version label, such as "v3".
+
+    Raises
+    ------
+    FileNotFoundError
+        If no version folders are found.
+    """
+    versions = []
+
+    for item in models_root.iterdir():
+        if item.is_dir():
+            match = re.fullmatch(r"v(\d+)", item.name)
+            if match:
+                versions.append(int(match.group(1)))
+
+    if not versions:
+        raise FileNotFoundError(f"No version folders found in {models_root}")
+
+    return f"v{max(versions)}"
+
+
 def plot_umap(X_scaled: np.ndarray, labels: np.ndarray, dealer: str, outpath: str):
-    #creates the UMAP dimensionality reduction model
+    """
+    Create a 2D UMAP scatter plot of clustered feature data.
+
+    What this function does
+    -----------------------
+    UMAP reduces the scaled feature matrix to two dimensions so the team
+    can visually inspect how the clustering behaves.
+
+    Each point represents one record and is colored by its assigned cluster.
+
+    Why this matters
+    ----------------
+    Clustering happens in a higher-dimensional feature space, which is hard
+    to inspect directly. UMAP gives a visual approximation of cluster
+    separation and overlap.
+
+    Parameters
+    ----------
+    X_scaled : numpy.ndarray
+        Scaled feature matrix.
+    labels : numpy.ndarray
+        Cluster assignments.
+    dealer : str
+        Dealer name used in the plot title.
+    outpath : str
+        Destination path for the saved PNG.
+    """
     reducer = umap.UMAP(random_state=42)
-    #fits the UMAP model to the scaled features and transforms them into a 2D embedding
-    emb = reducer.fit_transform(X_scaled)
-    # determine the number of unique clusters for coloring
+    embedding = reducer.fit_transform(X_scaled)
+
     n_clusters = len(np.unique(labels))
-    # color map from matplotlib (tab10)
     cmap = plt.cm.tab10
-    # ensure that each cluster gets a distinct color 
-    norm = mcolors.BoundaryNorm(boundaries=[-0.5 + i for i in range(n_clusters + 1)], ncolors=n_clusters)
-    # plot fig
+    norm = mcolors.BoundaryNorm(
+        boundaries=[-0.5 + i for i in range(n_clusters + 1)],
+        ncolors=n_clusters,
+    )
+
     plt.figure(figsize=(10, 6))
-    sc = plt.scatter(emb[:, 0], emb[:, 1], c=labels, cmap=cmap, norm=norm, s=50, alpha=0.7)
+    scatter = plt.scatter(
+        embedding[:, 0],
+        embedding[:, 1],
+        c=labels,
+        cmap=cmap,
+        norm=norm,
+        s=50,
+        alpha=0.7,
+    )
     plt.title(f"{dealer} Customer Clusters Visualized with UMAP")
     plt.xlabel("UMAP1")
     plt.ylabel("UMAP2")
-    plt.colorbar(sc, ticks=range(n_clusters), label="Cluster")
+    plt.colorbar(scatter, ticks=range(n_clusters), label="Cluster")
     plt.tight_layout()
     plt.savefig(outpath, dpi=220)
     plt.close()
 
-# create png of cluster summary table as we want to see colors 
-def render_table_png(df: pd.DataFrame, title: str, outpath: str,
-                     cmap_name: str = "coolwarm",
-                     value_format: str = "{:.2f}"):
-    """
-    Render a dataframe as a heatmap-table PNG.
-    Colors cells per-column based on min/max and prints values in cells.
-    'count' column is kept uncolored.
-    """
-    # 
-    disp = df.copy()
 
-    # Normalize for coloring (per column)
-    normed = disp.copy()
-    for col in normed.columns:
-        # don't color code the cluster count 
+def render_table_png(
+    df: pd.DataFrame,
+    title: str,
+    outpath: str,
+    cmap_name: str = "coolwarm",
+    value_format: str = "{:.2f}",
+):
+    """
+    Render a dataframe as a color-coded PNG table.
+
+    What this function does
+    -----------------------
+    Converts a dataframe into a heatmap-style table image where values are:
+    - printed inside cells
+    - color-coded column-wise
+
+    Why this matters
+    ----------------
+    Tables saved as images are easier to view quickly in reports, shared docs,
+    or MLflow artifacts than raw CSV files alone.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Table to render.
+    title : str
+        Plot title.
+    outpath : str
+        Destination path for the PNG.
+    cmap_name : str, default="coolwarm"
+        Matplotlib colormap name.
+    value_format : str, default="{:.2f}"
+        Display formatting for numeric values.
+    """
+    display_df = df.copy()
+    normalized_df = display_df.copy()
+
+    for col in normalized_df.columns:
         if col.lower() == "count":
-            normed[col] = 0.5
+            normalized_df[col] = 0.5
             continue
-        v = normed[col].astype(float).values
-        vmin, vmax = np.nanmin(v), np.nanmax(v)
+
+        values = normalized_df[col].astype(float).values
+        vmin, vmax = np.nanmin(values), np.nanmax(values)
+
         if vmax > vmin:
-            normed[col] = (normed[col] - vmin) / (vmax - vmin)
+            normalized_df[col] = (normalized_df[col] - vmin) / (vmax - vmin)
         else:
-            normed[col] = 0.5
-    # load colormap
+            normalized_df[col] = 0.5
+
     cmap = plt.get_cmap(cmap_name)
 
-    # fig size based on number of rows and columns (with some min size)
-    n_rows, n_cols = disp.shape
+    n_rows, n_cols = display_df.shape
     fig_w = max(8, 0.6 * n_cols)
     fig_h = max(2.5, 0.55 * n_rows)
-    # create figure 
+
     fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     ax.axis("off")
     ax.set_title(title, pad=12, fontsize=16, fontweight="bold")
 
     cell_text = []
-    for _, row in disp.iterrows():
-        r = []
-        for col in disp.columns:
+    for _, row in display_df.iterrows():
+        row_values = []
+        for col in display_df.columns:
             val = row[col]
             if col.lower() == "count":
-                r.append(str(int(val)))
+                row_values.append(str(int(val)))
             else:
-                r.append(value_format.format(float(val)))
-        cell_text.append(r)
+                row_values.append(value_format.format(float(val)))
+        cell_text.append(row_values)
 
     table = ax.table(
         cellText=cell_text,
-        rowLabels=[str(i) for i in disp.index],
-        colLabels=list(disp.columns),
+        rowLabels=[str(i) for i in display_df.index],
+        colLabels=list(display_df.columns),
         loc="center",
         cellLoc="center",
     )
@@ -136,20 +335,21 @@ def render_table_png(df: pd.DataFrame, title: str, outpath: str,
     table.scale(1, 1.3)
 
     for (r, c), cell in table.get_celld().items():
-        if r == 0:  # header
+        if r == 0:
             cell.set_text_props(weight="bold", color="white")
             cell.set_facecolor("#222222")
             continue
-        if c == -1:  # row labels
+
+        if c == -1:
             cell.set_text_props(weight="bold")
             cell.set_facecolor("#eeeeee")
             continue
 
-        col_name = disp.columns[c]
+        col_name = display_df.columns[c]
         if col_name.lower() == "count":
             cell.set_facecolor("white")
         else:
-            cell.set_facecolor(cmap(float(normed.iloc[r - 1, c])))
+            cell.set_facecolor(cmap(float(normalized_df.iloc[r - 1, c])))
 
     plt.tight_layout()
     plt.savefig(outpath, dpi=220, bbox_inches="tight")
@@ -157,79 +357,92 @@ def render_table_png(df: pd.DataFrame, title: str, outpath: str,
 
 
 def main():
+    """
+    Run the clustering visualization workflow.
+
+    Workflow
+    --------
+    1. Read CLI arguments
+    2. Load project configuration
+    3. Resolve the target deployment version
+    4. Read the engineered feature table and deployment summary
+    5. Loop through each dealer model in the selected version
+    6. Recreate cluster assignments from the promoted model
+    7. Generate interpretation artifacts
+    8. Save artifacts locally and log them to MLflow
+
+    Why this structure is useful
+    ----------------------------
+    This keeps interpretation as a separate, reusable stage that can be run
+    after deployment packaging without modifying the serving code.
+    """
     args = parse_args()
     cfg = load_config(args.config)
 
-    # read everything from YAML 
     dealer_col = cfg.get("data", {}).get("dealer_col", "dealer_name")
-    id_cols: List[str] = cfg["features"]["id_cols"]
-    feature_cols: List[str] = cfg["features"]["clustering"]
+    feature_cols = cfg["features"]["clustering"]
 
-    # obtain k value 
-    k = int(cfg["training"]["k"])
-
-    # paths from YAML
     features_path = cfg["paths"]["features_data"]
-    preds_dir = cfg["paths"].get("predictions_dir", "outputs/predictions")
-    preds_path = os.path.join(preds_dir, f"predictions_all_dealers_k{k}.csv")
+    models_root = Path(cfg["paths"].get("models_dir", "models"))
 
-    models_dir = cfg["paths"].get("models_dir", "models")
-    outdir = os.path.join(preds_dir, f"viz_k{k}")
+    # Use the requested version if provided, otherwise default to the most recent one.
+    version = args.version or resolve_latest_version(models_root)
+    version_dir = models_root / version
+    summary_path = version_dir / "deployment_summary.csv"
 
-    # Ensure output folder exists
-    os.makedirs(outdir, exist_ok=True)
+    if not summary_path.exists():
+        raise FileNotFoundError(f"Missing deployment summary: {summary_path}")
 
-    # MLflow setup from YAML 
+    outdir = Path(cfg["paths"].get("predictions_dir", "outputs/predictions")) / f"viz_{version}"
+    outdir.mkdir(parents=True, exist_ok=True)
+
     mlflow.set_tracking_uri(cfg["mlflow"]["tracking_uri"])
     mlflow.set_experiment(cfg["mlflow"]["experiment_name"])
-    client = MlflowClient()
-    exp = client.get_experiment_by_name(cfg["mlflow"]["experiment_name"])
-    if exp is None:
-        raise RuntimeError("MLflow experiment not found.")
-    experiment_id = exp.experiment_id
 
-    # load data written by pipeline 
-    df_feat = pd.read_csv(features_path)
-    df_pred = pd.read_csv(preds_path)
+    # Load the full engineered feature table and the promoted version summary.
+    df_features = pd.read_csv(features_path)
+    summary_df = pd.read_csv(summary_path)
 
-    if "cluster" not in df_pred.columns:
-        raise KeyError(f"Predictions file missing 'cluster' column: {preds_path}")
+    for _, row in summary_df.iterrows():
+        dealer = str(row["dealer_name"])
+        dealer_safe = str(row["dealer_safe"])
+        model_file = str(row["model_file"])
+        model_path = version_dir / model_file
 
-    merge_cols = [c for c in id_cols if c in df_feat.columns and c in df_pred.columns]
-    if not merge_cols:
-        raise KeyError("No common id_cols between features and predictions for merging.")
-    df = df_pred.merge(df_feat, on=merge_cols, how="inner")
-
-    dealers = sorted(df[dealer_col].astype(str).unique().tolist())
-    print(f"Found dealers: {dealers}")
-
-    for dealer in dealers:
-        ddf = df[df[dealer_col].astype(str) == dealer].copy()
-        if ddf.empty:
+        if not model_path.exists():
+            print(f"Skipping {dealer}: missing model file {model_path}")
             continue
 
-        d_safe = safe_name(dealer)
+        # Filter feature data to the current dealer.
+        dealer_df = df_features[df_features[dealer_col].astype(str) == dealer].copy()
+        if dealer_df.empty:
+            print(f"Skipping {dealer}: no feature rows found")
+            continue
 
-        # Load the exact pipeline used in train.py for this dealer (so scaling matches)
-        model_path = os.path.join(models_dir, f"pipeline_{d_safe}_k{k}.pkl")
-        if not os.path.exists(model_path):
-            raise FileNotFoundError(f"Missing model file for dealer '{dealer}': {model_path}")
+        # Reuse the training-side feature preparation logic so visualization
+        # stays aligned with the actual model inputs.
+        X, dealer_df_valid = prepare_feature_matrix(dealer_df, feature_cols)
+        if X.empty:
+            print(f"Skipping {dealer}: no valid feature rows after coercion")
+            continue
 
+        # Load the promoted clustering pipeline for this dealer.
         with open(model_path, "rb") as f:
             pipeline = pickle.load(f)
 
-        if "scaler" not in pipeline.named_steps:
-            raise KeyError("Expected pipeline to have a 'scaler' step (QuantileTransformer).")
+        # Transform and predict using the promoted model.
+        X_scaled = pipeline.named_steps["scaler"].transform(X)
+        labels = pipeline.predict(X)
 
-        X_raw = ddf[feature_cols].astype(float).values
-        X_scaled = pipeline.named_steps["scaler"].transform(X_raw)
-        labels = ddf["cluster"].astype(int).values
+        # --------------------------------------------------------------
+        # Artifact 1: UMAP cluster scatter plot
+        # --------------------------------------------------------------
+        umap_png = outdir / f"umap_{dealer_safe}_{version}.png"
+        plot_umap(X_scaled, labels, dealer, str(umap_png))
 
-        # create artifacts 
-        umap_png = os.path.join(outdir, f"umap_{d_safe}_k{k}.png")
-        plot_umap(X_scaled, labels, dealer, umap_png)
-
-        # Cluster summary (scaled features)
+        # --------------------------------------------------------------
+        # Artifact 2: cluster summary table
+        # --------------------------------------------------------------
         scaled_df = pd.DataFrame(X_scaled, columns=feature_cols)
         scaled_df["cluster"] = labels
 
@@ -237,54 +450,60 @@ def main():
         counts = scaled_df["cluster"].value_counts().sort_index()
         summary.insert(0, "count", counts.astype(int))
 
-        summary_csv = os.path.join(outdir, f"cluster_summary_{d_safe}_k{k}.csv")
+        summary_csv = outdir / f"cluster_summary_{dealer_safe}_{version}.csv"
         summary.to_csv(summary_csv, index=True)
 
-        summary_png = os.path.join(outdir, f"cluster_summary_{d_safe}_k{k}.png")
-        render_table_png(summary, title=f"{dealer} Cluster Summary", outpath=summary_png, cmap_name="coolwarm")
+        summary_png = outdir / f"cluster_summary_{dealer_safe}_{version}.png"
+        render_table_png(
+            summary,
+            title=f"{dealer} Cluster Summary ({version})",
+            outpath=str(summary_png),
+        )
 
-        # Feature importance using Decision Tree to predict cluster labels from features (scaled)
+        # --------------------------------------------------------------
+        # Artifact 3: approximate feature importance table
+        # --------------------------------------------------------------
+        # Clustering models do not provide standard supervised feature importances,
+        # so we fit a simple decision tree to predict the cluster labels and use
+        # that as an interpretation aid.
         tree = DecisionTreeClassifier(random_state=42)
         tree.fit(scaled_df[feature_cols], scaled_df["cluster"])
 
-        fi = pd.Series(tree.feature_importances_, index=feature_cols).sort_values(ascending=False)
-        fi_df = fi.to_frame("Importance")
+        feature_importance = pd.Series(
+            tree.feature_importances_,
+            index=feature_cols,
+        ).sort_values(ascending=False)
 
-        fi_csv = os.path.join(outdir, f"feature_importance_{d_safe}_k{k}.csv")
+        fi_df = feature_importance.to_frame("Importance")
+
+        fi_csv = outdir / f"feature_importance_{dealer_safe}_{version}.csv"
         fi_df.to_csv(fi_csv, index=True)
 
-        fi_png = os.path.join(outdir, f"feature_importance_{d_safe}_k{k}.png")
+        fi_png = outdir / f"feature_importance_{dealer_safe}_{version}.png"
         render_table_png(
             fi_df,
-            title=f"{dealer} Feature Importances",
-            outpath=fi_png,
+            title=f"{dealer} Feature Importances ({version})",
+            outpath=str(fi_png),
             cmap_name="viridis",
             value_format="{:.6f}",
         )
 
-        # log only artifacts to the existing training run if possible 
-        run_id = find_dealer_run_id(client, experiment_id, dealer, k)
+        # --------------------------------------------------------------
+        # Log all artifacts to MLflow
+        # --------------------------------------------------------------
+        with mlflow.start_run(run_name=f"viz_{version}_dealer={dealer_safe}"):
+            mlflow.log_param("version", version)
+            mlflow.log_param("dealer", dealer)
+            mlflow.log_artifact(str(umap_png), artifact_path="plots")
+            mlflow.log_artifact(str(summary_png), artifact_path="plots")
+            mlflow.log_artifact(str(fi_png), artifact_path="plots")
+            mlflow.log_artifact(str(summary_csv), artifact_path="tables")
+            mlflow.log_artifact(str(fi_csv), artifact_path="tables")
 
-        if run_id:
-            with mlflow.start_run(run_id=run_id):
-                mlflow.log_artifact(umap_png, artifact_path="plots")
-                mlflow.log_artifact(summary_png, artifact_path="plots")
-                mlflow.log_artifact(fi_png, artifact_path="plots")
-                mlflow.log_artifact(summary_csv, artifact_path="tables")
-                mlflow.log_artifact(fi_csv, artifact_path="tables")
-        else:
-            # fallback: create a viz run so you still see the visuals in MLflow
-            with mlflow.start_run(run_name=f"viz_dealer={dealer}_k{k}"):
-                mlflow.log_artifact(umap_png, artifact_path="plots")
-                mlflow.log_artifact(summary_png, artifact_path="plots")
-                mlflow.log_artifact(fi_png, artifact_path="plots")
-                mlflow.log_artifact(summary_csv, artifact_path="tables")
-                mlflow.log_artifact(fi_csv, artifact_path="tables")
+        print(f"Logged visuals for dealer='{dealer}' in version='{version}'")
 
-        print(f"Logged visuals for dealer='{dealer}'")
-
-    print("\nDone. Open MLflow -> dealer run -> Artifacts -> plots/ and tables/.")
-
+    print("\nDone.")
+    
 
 if __name__ == "__main__":
     main()

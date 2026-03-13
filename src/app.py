@@ -2,54 +2,91 @@
 app.py
 ------
 
-Flask API for the customer clustering project.
-
 Purpose
 -------
-This module provides a REST API that allows the team to:
+Serve promoted dealer-specific clustering models through a Flask API.
 
-1. confirm the service is running
-2. load deployment-ready clustering models from `models/v1/` and `models/v2/`
-3. accept customer feature data as JSON
-4. return a cluster prediction from the correct dealer-specific model
+What this module does
+---------------------
+This module is the deployment and serving layer for the project.
+It loads promoted model versions from the `models/` directory and exposes
+HTTP endpoints so a user, teammate, or external system can send feature data
+and receive a cluster prediction in return.
 
-Why this exists
----------------
-Training a machine learning model is only one part of deployment.
-A project also needs a serving layer so another system, teammate,
-or user can send data to the model and receive a prediction in a
-consistent format.
+The API supports:
+- a health check endpoint
+- an information endpoint
+- versioned prediction endpoints
+- single-record prediction
+- batch prediction
+- Swagger documentation through Flasgger
 
-This file is that serving layer.
+Why this module exists
+----------------------
+Training a model is only one part of a machine learning workflow.
+To make the project usable in practice, the trained models must be wrapped
+inside a stable interface that:
+- accepts structured input
+- validates that input
+- selects the correct deployed model
+- returns a predictable JSON response
 
-What changed from the previous app version
-------------------------------------------
-Compared with the previous version of `app.py`, this module now:
+This module provides that interface.
 
-1. supports two API versions:
-   - `/v1/predict`
-   - `/v2/predict`
-2. loads models from versioned folders:
-   - `models/v1/`
-   - `models/v2/`
-3. selects dealer-specific models within each version automatically
-4. removes the need to hard-code one model filename such as `model_v1.pkl`
-5. keeps the required feature list aligned with `config/default.yaml`
-6. normalizes boolean-like payload fields using `map()` instead of `replace()`
-   to avoid the pandas downcasting warning
-7. returns version-aware prediction responses including:
-   - `api_version`
-   - `dealer_name`
-   - `cluster`
-   - `model_file`
+How this module fits into the pipeline
+--------------------------------------
+The project workflow is organized into stages:
+
+1. preprocess.py
+   Clean raw source data
+
+2. feature_engineering.py
+   Build clustering features from cleaned records
+
+3. train.py
+   Train dealer-specific clustering pipelines
+
+4. tune.py
+   Compare candidate values of k
+
+5. promote_models.py
+   Package selected dealer models into deployment versions such as v1 and v2
+
+6. app.py
+   Load those promoted versions and serve predictions through a REST API
+
+Design choices
+--------------
+This API is intentionally version-aware.
+
+That means:
+- `/v1/predict` uses models stored in `models/v1/`
+- `/v2/predict` uses models stored in `models/v2/`
+
+Within each version, the API also selects the correct dealer-specific model.
+This matches the project architecture, where one deployment version contains
+multiple dealer models rather than one global clustering model.
+
+Important input contract
+------------------------
+This API expects:
+1. `dealer_name`
+2. the engineered clustering features defined in `config/default.yaml`
+
+In other words, this API currently serves the clustering model using the
+engineered feature schema, not the original raw service-event schema.
+That keeps the serving layer aligned with the current training workflow.
 """
 
-from pathlib import Path
+from __future__ import annotations
+
 import os
 import pickle
 import re
+from pathlib import Path
 
 import pandas as pd
+from flasgger import Swagger
 from flask import Flask, jsonify, request
 
 try:
@@ -61,56 +98,113 @@ except ModuleNotFoundError:
 # -------------------------------------------------------------------
 # Flask application setup
 # -------------------------------------------------------------------
-
+# This creates the Flask web application object that will expose our API.
 app = Flask(__name__)
 
+# Flasgger adds Swagger-based API docs, typically visible at /apidocs/
+swagger = Swagger(app)
+
 
 # -------------------------------------------------------------------
-# Project paths and configuration
+# Project configuration and paths
 # -------------------------------------------------------------------
-
+# Resolve the project root so file loading works consistently whether
+# the app is run locally, from Codespaces, or from the repo root.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = PROJECT_ROOT / "config" / "default.yaml"
 
-# Versioned model folders created by tune.py
+# Load the main project configuration file.
+CONFIG_PATH = PROJECT_ROOT / "config" / "default.yaml"
+cfg = load_config(str(CONFIG_PATH))
+
+# These are the exact model input features expected by the clustering pipelines.
+REQUIRED_FEATURES = cfg["features"]["clustering"]
+
+# Boolean-like fields are handled specially because they may arrive as:
+# 1/0, True/False, "Yes"/"No", etc.
+BOOLEAN_LIKE_COLUMNS = {
+    "make_match",
+    "anytime_loyal",
+}
+
+# Deployment version folders created by promote_models.py
 VERSION_MODEL_DIRS = {
     "v1": PROJECT_ROOT / "models" / "v1",
     "v2": PROJECT_ROOT / "models" / "v2",
 }
 
-cfg = load_config(str(CONFIG_PATH))
-REQUIRED_FEATURES = cfg["features"]["clustering"]
 
+class ValidationError(Exception):
+    """
+    Custom exception used for request validation errors.
 
-# -------------------------------------------------------------------
-# Helper functions
-# -------------------------------------------------------------------
+    Why this exists
+    ---------------
+    Using a dedicated validation exception makes it easier to separate:
+    - bad client input (400-level problems)
+    from
+    - application/runtime failures (500-level problems)
+    """
+    pass
+
 
 def safe_name(text: str) -> str:
     """
-    Convert a dealer name into the same file-safe format used in training.
+    Convert a dealer name into the same file-safe format used elsewhere in the project.
+
+    Why this matters
+    ----------------
+    Dealer names in request payloads are written in human-readable form, but
+    model files are stored using a normalized naming convention.
 
     Example
     -------
     "Toyota on the Trail" -> "toyota_on_the_trail"
+
+    Parameters
+    ----------
+    text : str
+        Raw dealer name.
+
+    Returns
+    -------
+    str
+        Lowercase underscore-separated dealer key.
     """
     return str(text).strip().replace(" ", "_").lower()
 
 
 def parse_model_filename(file_name: str) -> tuple[str, int] | None:
     """
-    Parse a model filename of the form:
+    Parse a saved model filename and extract dealer key plus cluster count.
 
-        pipeline_<dealer_safe_name>_k<k>.pkl
+    Expected pattern
+    ----------------
+    pipeline_<dealer_safe_name>_k<k>.pkl
 
     Example
     -------
     pipeline_toyota_on_the_trail_k4.pkl
+        -> ("toyota_on_the_trail", 4)
+
+    Why this helper exists
+    ----------------------
+    The app needs to understand:
+    - which dealer a model file belongs to
+    - which k value was used to train it
+
+    Instead of hard-coding that information separately, this function reads it
+    directly from the filename convention used by the project.
+
+    Parameters
+    ----------
+    file_name : str
+        Name of the pickle file.
 
     Returns
     -------
     tuple[str, int] | None
-        (dealer_safe_name, k) if the pattern matches, otherwise None
+        Dealer-safe key and k value if the filename matches the expected pattern.
+        Otherwise returns None.
     """
     match = re.match(r"^pipeline_(.+)_k(\d+)\.pkl$", file_name)
     if not match:
@@ -123,17 +217,45 @@ def parse_model_filename(file_name: str) -> tuple[str, int] | None:
 
 def load_models_for_version(model_dir: Path) -> dict:
     """
-    Load all models for one deployment version.
+    Load all dealer-specific models for one deployment version.
+
+    What this function does
+    -----------------------
+    This function scans a version folder such as `models/v1/`,
+    loads each valid pickle file, and returns a dictionary keyed by dealer.
+
+    It also tries to read `deployment_summary.csv` so the API can preserve
+    human-readable dealer names when available.
+
+    Why this matters
+    ----------------
+    The app should load models once at startup rather than reloading them
+    on every request. That makes serving faster and keeps the app logic simpler.
+
+    Parameters
+    ----------
+    model_dir : pathlib.Path
+        Path to one deployment version directory.
 
     Returns
     -------
     dict
-        A dictionary keyed by dealer-safe name, where each value contains:
-        - model: loaded pipeline object
-        - file_name: the .pkl filename
-        - k: number of clusters used for that model
+        Dictionary of loaded dealer-specific models and metadata.
     """
     loaded_models = {}
+
+    # If the deployment summary exists, use it to map file-safe dealer keys
+    # back to the original human-readable dealer names.
+    summary_map = {}
+    summary_path = model_dir / "deployment_summary.csv"
+    if summary_path.exists():
+        try:
+            summary_df = pd.read_csv(summary_path)
+            if {"dealer_safe", "dealer_name"}.issubset(summary_df.columns):
+                summary_map = dict(zip(summary_df["dealer_safe"], summary_df["dealer_name"]))
+        except Exception:
+            # If the summary cannot be read, continue without it.
+            summary_map = {}
 
     if not model_dir.exists():
         print(f"Model directory not found: {model_dir}")
@@ -156,6 +278,7 @@ def load_models_for_version(model_dir: Path) -> dict:
                 "model": pickle.load(f),
                 "file_name": file_name,
                 "k": k_value,
+                "dealer_name": summary_map.get(dealer_safe, dealer_safe),
             }
 
     return loaded_models
@@ -163,51 +286,133 @@ def load_models_for_version(model_dir: Path) -> dict:
 
 def load_all_versioned_models() -> dict:
     """
-    Load all deployment-ready models for every API version.
+    Load all promoted deployment versions configured for the API.
+
+    What this function does
+    -----------------------
+    Iterates through the configured version directories, loads their model files,
+    and stores them in a nested structure such as:
+
+    {
+        "v1": {dealer_key: {...}},
+        "v2": {dealer_key: {...}}
+    }
+
+    Why this matters
+    ----------------
+    The prediction endpoints only need to select:
+    1. the requested API version
+    2. the requested dealer model
+
+    once the entire model catalog has already been loaded into memory.
 
     Returns
     -------
     dict
-        Example structure:
-        {
-            "v1": {
-                "toyota_on_the_trail": {
-                    "model": <pipeline>,
-                    "file_name": "pipeline_toyota_on_the_trail_k4.pkl",
-                    "k": 4
-                },
-                ...
-            },
-            "v2": {
-                ...
-            }
-        }
+        Nested dictionary of all versioned models.
     """
     all_models = {}
-
     for version, model_dir in VERSION_MODEL_DIRS.items():
         all_models[version] = load_models_for_version(model_dir)
-
     return all_models
 
 
-def normalize_payload(json_data: dict) -> pd.DataFrame:
+def first_available_dealer_name() -> str:
     """
-    Convert the incoming JSON payload into a single-row pandas DataFrame.
+    Return one available dealer name for example payload generation.
 
-    Why this is needed
-    ------------------
-    The trained scikit-learn pipeline expects tabular input.
-    A one-row DataFrame allows the request body to be shaped like the
-    data used during training.
+    Why this exists
+    ---------------
+    The API documentation includes an example payload. Rather than hard-code
+    a dealer that may not be present in the current deployment, this helper
+    tries to reuse a dealer that is actually loaded.
 
-    This function also normalizes boolean-like fields such as:
+    Returns
+    -------
+    str
+        Dealer name suitable for API examples.
+    """
+    for version in ("v1", "v2"):
+        version_models = models_by_version.get(version, {})
+        for _, info in version_models.items():
+            return str(info.get("dealer_name", "Toyota on the Trail"))
+    return "Toyota on the Trail"
+
+
+def build_example_payload() -> dict:
+    """
+    Build an example prediction payload for API documentation and tests.
+
+    What this function does
+    -----------------------
+    Creates a minimal valid example containing:
+    - one dealer name
+    - all required engineered features
+
+    Why this matters
+    ----------------
+    Example payloads help:
+    - teammates understand the expected schema
+    - Swagger docs remain useful
+    - automated tests reuse one consistent valid input
+
+    Returns
+    -------
+    dict
+        Example JSON payload.
+    """
+    example = {"dealer_name": first_available_dealer_name()}
+
+    for feature in REQUIRED_FEATURES:
+        if feature in BOOLEAN_LIKE_COLUMNS:
+            example[feature] = 1
+        elif "freq" in feature or "mean" in feature or "median" in feature:
+            example[feature] = 0.5
+        elif "count" in feature:
+            example[feature] = 3
+        elif "age" in feature:
+            example[feature] = 5
+        elif "sum" in feature or "cost" in feature or "distance" in feature:
+            example[feature] = 250.0
+        else:
+            example[feature] = 1.0
+
+    return example
+
+
+def coerce_binary_value(value, field_name: str) -> float:
+    """
+    Convert a binary-like input value into numeric 0/1.
+
+    Supported input examples
+    ------------------------
     - True / False
-    - "Yes" / "No"
     - "true" / "false"
-    """
-    input_df = pd.DataFrame([json_data])
+    - "Yes" / "No"
+    - 1 / 0
 
+    Why this matters
+    ----------------
+    Some API consumers may send boolean-style fields in human-readable form,
+    but the model expects numeric inputs.
+
+    Parameters
+    ----------
+    value : any
+        Raw payload value.
+    field_name : str
+        Name of the field being validated.
+
+    Returns
+    -------
+    float
+        Numeric 0.0 or 1.0
+
+    Raises
+    ------
+    ValidationError
+        If the value cannot be interpreted as a valid binary input.
+    """
     boolean_map = {
         True: 1,
         False: 0,
@@ -219,93 +424,240 @@ def normalize_payload(json_data: dict) -> pd.DataFrame:
         "no": 0,
         "Yes": 1,
         "No": 0,
+        "Y": 1,
+        "N": 0,
+        "1": 1,
+        "0": 0,
+        1: 1,
+        0: 0,
+        1.0: 1,
+        0.0: 0,
     }
 
-    boolean_like_columns = ["make_match", "anytime_loyal"]
+    if value in boolean_map:
+        return float(boolean_map[value])
 
-    for col in boolean_like_columns:
-        if col in input_df.columns:
-            input_df[col] = (
-                input_df[col]
-                .map(boolean_map)
-                .fillna(input_df[col])
-                .astype(float)
-            )
-
-    input_df[REQUIRED_FEATURES] = input_df[REQUIRED_FEATURES].astype(float)
-    return input_df
+    raise ValidationError(f"Invalid type for {field_name}")
 
 
-def predict_for_version(version: str):
+def coerce_numeric_value(value, field_name: str) -> float:
     """
-    Shared prediction logic used by both /v1/predict and /v2/predict.
+    Convert a payload value into a numeric float.
+
+    Why this exists
+    ---------------
+    Most clustering features are numeric, and the model requires numeric input.
+    This helper standardizes type conversion and error messaging.
+
+    Parameters
+    ----------
+    value : any
+        Raw payload value.
+    field_name : str
+        Feature name being validated.
+
+    Returns
+    -------
+    float
+        Numeric value as float.
+
+    Raises
+    ------
+    ValidationError
+        If the value cannot be converted to float.
+    """
+    if value is None:
+        raise ValidationError(f"Invalid type for {field_name}")
+
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ValidationError(f"Invalid type for {field_name}")
+
+
+def validate_and_normalize_record(record: dict) -> dict:
+    """
+    Validate one incoming prediction record and normalize it into model-ready values.
+
+    What this function checks
+    -------------------------
+    - payload item is a JSON object
+    - dealer_name is present
+    - all required features are present
+    - binary-style fields are valid
+    - numeric fields can be converted to float
+
+    Why this matters
+    ----------------
+    Good validation protects the API from:
+    - malformed requests
+    - cryptic downstream errors
+    - inconsistent feature types
+
+    Parameters
+    ----------
+    record : dict
+        One input record from the request body.
+
+    Returns
+    -------
+    dict
+        Clean normalized record ready for prediction.
+
+    Raises
+    ------
+    ValidationError
+        If required fields are missing or types are invalid.
+    """
+    if not isinstance(record, dict):
+        raise ValidationError("Each payload item must be a JSON object")
+
+    dealer_name = record.get("dealer_name")
+    if not dealer_name:
+        raise ValidationError("dealer_name is required")
+
+    missing_features = [col for col in REQUIRED_FEATURES if col not in record]
+    if missing_features:
+        raise ValidationError(f"Missing required features: {missing_features}")
+
+    normalized = {"dealer_name": str(dealer_name)}
+
+    for feature in REQUIRED_FEATURES:
+        value = record[feature]
+
+        if feature in BOOLEAN_LIKE_COLUMNS:
+            normalized[feature] = coerce_binary_value(value, feature)
+        else:
+            normalized[feature] = coerce_numeric_value(value, feature)
+
+    return normalized
+
+
+def predict_one_record(version: str, record: dict) -> dict:
+    """
+    Generate one prediction for one validated request record.
+
+    What this function does
+    -----------------------
+    1. validates and normalizes the input record
+    2. resolves the correct dealer-specific model for the requested version
+    3. builds a one-row DataFrame with the expected feature schema
+    4. runs the clustering model
+    5. returns a structured JSON-ready response
+
+    Why this helper exists
+    ----------------------
+    Keeping single-record prediction logic separate makes it easier to:
+    - reuse for batch requests
+    - test independently
+    - keep the endpoint handlers small
 
     Parameters
     ----------
     version : str
-        API version, such as "v1" or "v2"
+        API version to use, such as "v1" or "v2".
+    record : dict
+        One incoming JSON record.
+
+    Returns
+    -------
+    dict
+        Prediction response payload.
+
+    Raises
+    ------
+    ValidationError
+        If the record is invalid.
+    FileNotFoundError
+        If the requested version or dealer model is unavailable.
     """
-    json_data = request.get_json()
+    normalized = validate_and_normalize_record(record)
 
-    if not json_data:
-        return jsonify({"error": "No input data provided"}), 400
-
-    dealer_name = json_data.get("dealer_name")
-    if not dealer_name:
-        return jsonify({"error": "dealer_name is required"}), 400
-
-    missing_features = [col for col in REQUIRED_FEATURES if col not in json_data]
-    if missing_features:
-        return jsonify(
-            {"error": f"Missing required features: {missing_features}"}
-        ), 400
-
+    dealer_name = normalized["dealer_name"]
     dealer_safe = safe_name(dealer_name)
 
     if version not in models_by_version:
-        return jsonify({"error": f"Unknown API version '{version}'"}), 404
+        raise FileNotFoundError(f"Unknown API version '{version}'")
 
     version_models = models_by_version[version]
     if dealer_safe not in version_models:
-        return jsonify(
-            {
-                "error": f"No model found for dealer '{dealer_name}' in {version}",
-                "dealer_key": dealer_safe,
-            }
-        ), 404
+        raise FileNotFoundError(f"No model found for dealer '{dealer_name}' in {version}")
 
     model_info = version_models[dealer_safe]
     model = model_info["model"]
 
+    # Build a one-row DataFrame in the exact feature order expected by training.
+    X = pd.DataFrame([{feature: normalized[feature] for feature in REQUIRED_FEATURES}])
+
+    yhat = model.predict(X)
+    cluster = yhat[0].item() if hasattr(yhat[0], "item") else yhat[0]
+
+    return {
+        "prediction": cluster,
+        "probability": None,
+        "model_version": version,
+        "api_version": version,
+        "dealer_name": dealer_name,
+        "cluster": cluster,
+        "model_file": model_info["file_name"],
+        "k": model_info["k"],
+    }
+
+
+def predict_for_version(version: str):
+    """
+    Shared endpoint logic for versioned prediction routes.
+
+    What this function supports
+    ---------------------------
+    - single-record JSON objects
+    - batch prediction using a list of JSON objects
+
+    Why this helper exists
+    ----------------------
+    Both `/v1/predict` and `/v2/predict` follow the same logic except for the
+    deployment version they use. This helper avoids duplicated code and keeps
+    behavior consistent across versions.
+
+    Parameters
+    ----------
+    version : str
+        Requested API version.
+
+    Returns
+    -------
+    flask.Response
+        JSON response with either prediction results or an error message.
+    """
+    json_data = request.get_json(silent=True)
+
+    if json_data is None or json_data == "":
+        return jsonify({"error": "No input data provided"}), 400
+
+    is_batch = isinstance(json_data, list)
+    records = json_data if is_batch else [json_data]
+
+    if not records:
+        return jsonify({"error": "No input data provided"}), 400
+
     try:
-        input_df = normalize_payload(json_data)
-        X = input_df[REQUIRED_FEATURES]
+        responses = [predict_one_record(version, record) for record in records]
+        return jsonify(responses if is_batch else responses[0]), 200
 
-        yhat = model.predict(X)
-        cluster = yhat[0]
-        if hasattr(cluster, "item"):
-            cluster = cluster.item()
+    except ValidationError as e:
+        return jsonify({"error": str(e)}), 400
 
-        return jsonify(
-            {
-                "api_version": version,
-                "dealer_name": dealer_name,
-                "cluster": cluster,
-                "model_file": model_info["file_name"],
-                "k": model_info["k"],
-            }
-        )
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
 
-    except (ValueError, TypeError, KeyError) as e:
-        return jsonify({"error": f"Invalid input: {str(e)}"}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 
 # -------------------------------------------------------------------
-# Load models once when the app starts
+# Load models once at startup
 # -------------------------------------------------------------------
-
+# This is important because we do not want to re-open pickle files on every request.
 models_by_version = load_all_versioned_models()
 
 print("Loaded versioned models:")
@@ -313,24 +665,31 @@ for version, version_models in models_by_version.items():
     print(f"  {version}: {len(version_models)} dealer models")
 
 
-# -------------------------------------------------------------------
-# API endpoints
-# -------------------------------------------------------------------
-
 @app.route("/health", methods=["GET"])
 def health():
     """
     Health check endpoint.
 
-    Example response
-    ----------------
-    {
-        "status": "ok",
-        "versions_loaded": {
-            "v1": 7,
-            "v2": 7
-        }
-    }
+    What this endpoint does
+    -----------------------
+    Returns a simple status response showing that the API is running
+    and how many dealer models were loaded for each version.
+
+    Why this endpoint matters
+    -------------------------
+    It is useful for:
+    - confirming the service has started successfully
+    - checking model availability
+    - supporting automated tests or deployment checks
+
+    Returns
+    -------
+    flask.Response
+        JSON object containing API health information.
+    ---
+    responses:
+      200:
+        description: Service health and loaded model counts.
     """
     version_counts = {
         version: len(version_models)
@@ -345,22 +704,130 @@ def health():
     )
 
 
+@app.route("/info", methods=["GET"])
+def info():
+    """
+    API information endpoint.
+
+    What this endpoint does
+    -----------------------
+    Returns high-level metadata about the API, including:
+    - available endpoints
+    - available versions
+    - expected input schema
+    - example payload
+
+    Why this endpoint matters
+    -------------------------
+    This is a convenient self-documenting entry point for teammates,
+    instructors, and testers who need to understand how to call the API.
+
+    Returns
+    -------
+    flask.Response
+        JSON object describing the API contract.
+    ---
+    responses:
+      200:
+        description: API description, endpoints, input format, and example payload.
+    """
+    numerical_features = [f for f in REQUIRED_FEATURES if f not in BOOLEAN_LIKE_COLUMNS]
+    categorical_features = ["dealer_name"]
+
+    return jsonify(
+        {
+            "message": "Dealer-Specific Customer Clustering API",
+            "endpoints": {
+                "health": "GET /health",
+                "info": "GET /info",
+                "predict_v1": "POST /v1/predict",
+                "predict_v2": "POST /v2/predict",
+                "swagger": "GET /apidocs/",
+            },
+            "versions_available": list(models_by_version.keys()),
+            "required_input_format": {
+                "numerical_features": numerical_features,
+                "categorical_features": categorical_features,
+                "binary_features": sorted(list(BOOLEAN_LIKE_COLUMNS)),
+                "example": build_example_payload(),
+            },
+        }
+    )
+
+
 @app.route("/v1/predict", methods=["POST"])
 def predict_v1():
-    """Prediction endpoint for API version v1."""
+    """
+    Prediction endpoint for deployment version v1.
+
+    What this endpoint does
+    -----------------------
+    Sends the incoming payload to the shared version-aware prediction logic,
+    using the models stored under `models/v1/`.
+
+    Returns
+    -------
+    flask.Response
+        Prediction response or validation error.
+    ---
+    consumes:
+      - application/json
+    parameters:
+      - in: body
+        name: payload
+        required: true
+        schema:
+          type: object
+    responses:
+      200:
+        description: Cluster prediction for version v1.
+      400:
+        description: Validation error.
+      404:
+        description: Model not found for the given dealer/version.
+    """
     return predict_for_version("v1")
 
 
 @app.route("/v2/predict", methods=["POST"])
 def predict_v2():
-    """Prediction endpoint for API version v2."""
+    """
+    Prediction endpoint for deployment version v2.
+
+    What this endpoint does
+    -----------------------
+    Sends the incoming payload to the shared version-aware prediction logic,
+    using the models stored under `models/v2/`.
+
+    Returns
+    -------
+    flask.Response
+        Prediction response or validation error.
+    ---
+    consumes:
+      - application/json
+    parameters:
+      - in: body
+        name: payload
+        required: true
+        schema:
+          type: object
+    responses:
+      200:
+        description: Cluster prediction for version v2.
+      400:
+        description: Validation error.
+      404:
+        description: Model not found for the given dealer/version.
+    """
     return predict_for_version("v2")
 
 
 # -------------------------------------------------------------------
-# Run the development server
+# Development server entry point
 # -------------------------------------------------------------------
-
+# This block only runs when the file is executed directly.
+# It does not run when the app is imported by tests.
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(debug=True, host="0.0.0.0", port=port)
