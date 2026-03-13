@@ -6,6 +6,11 @@ import os
 import pickle
 import pandas as pd
 from flask import Flask, jsonify, request
+try:
+    from src.utils.config import load_config
+except ModuleNotFoundError:
+    from utils.config import load_config
+
 
 app = Flask(__name__) # appication object
 
@@ -40,6 +45,11 @@ print(f"Loaded {len(models)} models from {MODEL_DIR}")
 #] 
 
 #REQUIRED_FEATURES = NUMERICAL_FEATURES + CATEGORICAL_FEATURES
+
+
+
+cfg = load_config("config/default.yaml")
+REQUIRED_FEATURES = cfg["features"]["clustering"]
 
 
 #---- Endpoints ---- 
