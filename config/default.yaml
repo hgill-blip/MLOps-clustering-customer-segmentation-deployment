@@ -4,6 +4,8 @@ paths:
   raw_data: data/raw/dummy_dealership.csv
   processed_data: data/processed/processed_data.csv
   features_data: data/features/go_auto_features.csv
+  tuning_dir: outputs/tuning #new
+  tuning_results: outputs/tuning/tuning_results.csv #new
   model_dir: models
 
 
@@ -37,6 +39,10 @@ training:
   random_state: 42
   quantile_n: 1000
 
+tuning: #new
+  candidate_k_list: "4,5"
+  bootstrap_v1_rank: 2
+  bootstrap_v2_rank: 1
 
 mlflow: 
   tracking_uri: mlruns 

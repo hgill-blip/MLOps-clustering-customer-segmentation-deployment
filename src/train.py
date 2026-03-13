@@ -1,31 +1,120 @@
 """
-train.py — Load processed data, split, train a pipeline, save it, and log to MLflow.
+train.py
+--------
+
+Train dealer-specific clustering pipelines, save them locally, and log results to MLflow.
+
+Purpose
+-------
+This script reads the engineered feature dataset, splits the data by dealer,
+trains one clustering pipeline per dealer, saves each trained pipeline as a
+`.pkl` file, and logs metrics and artifacts to MLflow.
+
+Why this matters
+----------------
+In this project, each dealer can have different customer behavior patterns.
+Training one clustering model per dealer helps keep the segmentation more
+relevant to each dealership.
+
+Main tasks performed
+--------------------
+1. Load the engineered feature dataset
+2. Read training settings from `config/default.yaml`
+3. Train one KMeans pipeline per dealer
+4. Compute clustering metrics
+5. Save predictions and trained pipelines
+6. Log runs, metrics, and artifacts to MLflow
+
+
+What changed from origin main
+-----------------------------
+
+What changed
+1. X.values was removed
+
+Before:
+
+labels = pipeline.fit_predict(X.values)
+X_scaled = pipeline.named_steps["scaler"].transform(X.values)
+
+Now:
+
+labels = pipeline.fit_predict(X)
+X_scaled = pipeline.named_steps["scaler"].transform(X)
+
+Why:
+
+X.values removes the column names
+
+Our API predicts using a DataFrame with feature names
+
+training with a DataFrame keeps the feature names consistent
+
+this should remove the sklearn warning about:
+
+X has feature names, but QuantileTransformer was fitted without feature names
+
 """
 
-import pandas as pd
-import os 
-
-# Preprocessing & clustering
-from sklearn.preprocessing import QuantileTransformer
-from sklearn.metrics import silhouette_score, calinski_harabasz_score, davies_bouldin_score
-from sklearn.cluster import KMeans
-# from sklearn.tree import DecisionTreeClassifier
-from sklearn.pipeline import Pipeline
-
+import os
 import argparse
 import pickle
+
+import pandas as pd
 import mlflow
 import mlflow.sklearn
 
-from utils.config import load_config
+from sklearn.preprocessing import QuantileTransformer
+from sklearn.metrics import (
+    silhouette_score,
+    calinski_harabasz_score,
+    davies_bouldin_score,
+)
+from sklearn.cluster import KMeans
+from sklearn.pipeline import Pipeline
 
-# Changes the dealer names to lower case and no spaces -> helpful when saving the pkl files 
-def safe_name(s: str) -> str:
-    return str(s).strip().replace(" ", "_").lower()
+try:
+    from src.utils.config import load_config
+except ModuleNotFoundError:
+    from utils.config import load_config
 
 
-def build_pipeline(k: int, random_state: int, quantile_n: int = 1000):
-    """Construct clustering pipeline using QuantileTransformer + KMeans."""
+# -------------------------------------------------------------------
+# Helper functions
+# -------------------------------------------------------------------
+
+def safe_name(text: str) -> str:
+    """
+    Convert a dealer name into a file-safe string.
+
+    Example:
+        "Toyota on the Trail" -> "toyota_on_the_trail"
+
+    This is useful when saving model and prediction files.
+    """
+    return str(text).strip().replace(" ", "_").lower()
+
+
+def build_pipeline(k: int, random_state: int, quantile_n: int = 1000) -> Pipeline:
+    """
+    Build a clustering pipeline using:
+    1. QuantileTransformer for scaling
+    2. KMeans for clustering
+
+    Parameters
+    ----------
+    k : int
+        Number of clusters
+    random_state : int
+        Random seed for reproducibility
+    quantile_n : int
+        Number of quantiles used by QuantileTransformer
+
+    Returns
+    -------
+    Pipeline
+        A scikit-learn pipeline with a scaler and KMeans model
+    """
     scaler = QuantileTransformer(
         n_quantiles=quantile_n,
         output_distribution="normal",
@@ -38,35 +127,83 @@ def build_pipeline(k: int, random_state: int, quantile_n: int = 1000):
         random_state=random_state,
     )
 
-    return Pipeline([
-        ("scaler", scaler),
-        ("kmeans", model),
-    ])
+    return Pipeline(
+        [
+            ("scaler", scaler),
+            ("kmeans", model),
+        ]
+    )
 
-# function for CLI arguments; allows us to specify config file path, data path, models output dir, predictions output dir, number of clusters, and dealer name when running the script from the command line
+
 def parse_args():
-    # Create argument parser for command-line options
-    parser = argparse.ArgumentParser(description="Train per-dealer clustering pipelines.")
-    # defauly config file path; if you run --config with a different path, it will override this default path
-    parser.add_argument("--config", default="config/default.yaml",
-                        help="Path to YAML config file")
-    parser.add_argument("--data", default=None, help="Override features data path")
-    parser.add_argument("--models-dir", default=None, help="Override models output dir")
-    parser.add_argument("--preds-dir", default=None, help="Override predictions output dir")
-    # --k means the number of clusters; if you run --k with a different number, it will override the number of clusters specified in the config file
-    parser.add_argument("--k", type=int, default=None, help="Override number of clusters")
-    # can choose to train only one dealer by specifying the dealer name; if you run --dealer with a different name, it will override the dealer name specified in the config file
-    parser.add_argument("--dealer", default=None, help="Train only one dealer (exact match)")
+    """
+    Parse command-line arguments.
+
+    This allows the script to be run with custom paths and settings
+    without changing the code directly.
+    """
+    parser = argparse.ArgumentParser(
+        description="Train dealer-specific clustering pipelines."
+    )
+
+    parser.add_argument(
+        "--config",
+        default="config/default.yaml",
+        help="Path to YAML config file",
+    )
+    parser.add_argument(
+        "--data",
+        default=None,
+        help="Override engineered features data path",
+    )
+    parser.add_argument(
+        "--models-dir",
+        default=None,
+        help="Override models output directory",
+    )
+    parser.add_argument(
+        "--preds-dir",
+        default=None,
+        help="Override predictions output directory",
+    )
+    parser.add_argument(
+        "--k",
+        type=int,
+        default=None,
+        help="Override number of clusters",
+    )
+    parser.add_argument(
+        "--dealer",
+        default=None,
+        help="Train only one dealer (exact match)",
+    )
+
     return parser.parse_args()
 
 
-def compute_metrics(X_scaled, labels):
-    """Compute common clustering metrics safely."""
+def compute_metrics(X_scaled, labels) -> dict:
+    """
+    Compute common clustering metrics safely.
+
+    Metrics used
+    ------------
+    - Silhouette Score
+    - Calinski-Harabasz Score
+    - Davies-Bouldin Score
+
+    Why 'safely'?
+    -------------
+    Some clustering results are not valid for these metrics,
+    for example if:
+    - only one cluster is found
+    - every point becomes its own cluster
+
+    In such cases, return NaN instead of crashing the script.
+    """
     metrics = {}
     uniq = pd.Series(labels).nunique()
     n_samples = len(labels)
 
-    # If clustering is invalid for these metrics, return NaN instead of crashing
     if uniq < 2 or uniq >= n_samples:
         metrics["silhouette"] = float("nan")
         metrics["calinski_harabasz"] = float("nan")
@@ -79,58 +216,77 @@ def compute_metrics(X_scaled, labels):
 
     return metrics
 
+
+# -------------------------------------------------------------------
+# Main training workflow
+# -------------------------------------------------------------------
+
 def main():
-    # read the command line arguments and config file
+    """
+    Main training function.
+
+    Workflow
+    --------
+    1. Read command-line arguments
+    2. Load config file
+    3. Read the engineered features dataset
+    4. Split data by dealer
+    5. Train one clustering pipeline per dealer
+    6. Save predictions and model files
+    7. Log results to MLflow
+    """
     args = parse_args()
     cfg = load_config(args.config)
 
-    # gets features_data csv path
+    # ---------------------------------------------------------------
+    # Config values and paths
+    # ---------------------------------------------------------------
+
     data_path = args.data or cfg["paths"]["features_data"]
-    # pick where to save models and predictions 
     models_dir = args.models_dir or cfg["paths"].get("models_dir", "models")
     preds_dir = args.preds_dir or cfg["paths"].get("predictions_dir", "outputs/predictions")
 
-    # decides which column is dealer name 
     dealer_col = cfg.get("data", {}).get("dealer_col", "dealer_name")
-    # id and features from yaml file 
-    id_cols = cfg["features"]["id_cols"]    
-    # numeric features to cluster on in yaml file 
+    id_cols = cfg["features"]["id_cols"]
     feature_cols = cfg["features"]["clustering"]
 
-    # load hyperparameters from config file, allowing for command line overrides (e.g., --k to override number of clusters)
     k = int(args.k or cfg["training"]["k"])
     random_state = int(cfg["training"]["random_state"])
     quantile_n = int(cfg["training"].get("quantile_n", 1000))
 
-    # Create output dirs
     os.makedirs(models_dir, exist_ok=True)
     os.makedirs(preds_dir, exist_ok=True)
 
-    # ML FLOW
-    # set up mlflow tracking and experiment name 
+    # ---------------------------------------------------------------
+    # MLflow setup
+    # ---------------------------------------------------------------
+
     mlflow.set_tracking_uri(cfg["mlflow"]["tracking_uri"])
     mlflow.set_experiment(cfg["mlflow"]["experiment_name"])
+
+    # ---------------------------------------------------------------
+    # Load data
+    # ---------------------------------------------------------------
 
     print(f"Loading features data from {data_path} ...")
     df = pd.read_csv(data_path)
 
-    # Check that dealer column exists
     if dealer_col not in df.columns:
         raise KeyError(f"Dealer column '{dealer_col}' not found in {data_path}")
 
-    # Optionally train only one dealer is specified in CLI args
     if args.dealer is not None:
         df = df[df[dealer_col].astype(str) == str(args.dealer)]
         if df.empty:
             raise ValueError(f"No rows found for dealer='{args.dealer}'")
 
-    # define dealers 
     dealers = sorted(df[dealer_col].astype(str).unique().tolist())
     print(f"Dealers to train: {dealers}")
 
-    # run training and prediction inside an MLflow run to log parameters, metrics, and artifacts
+    # ---------------------------------------------------------------
+    # Parent MLflow run
+    # ---------------------------------------------------------------
+
     with mlflow.start_run(run_name=f"all_dealers_k={k}"):
-        # Log global parameters 
         mlflow.log_param("k", k)
         mlflow.log_param("random_state", random_state)
         mlflow.log_param("dealer_col", dealer_col)
@@ -140,65 +296,71 @@ def main():
         all_preds = []
         all_metrics = []
 
-        # loop over dealers build a pipeline for each one 
+        # -----------------------------------------------------------
+        # Train one model per dealer
+        # -----------------------------------------------------------
+
         for dealer in dealers:
             ddf = df[df[dealer_col].astype(str) == dealer].copy()
             if ddf.empty:
                 continue
 
-            # obtain safe name to name dealer files 
             d_safe = safe_name(dealer)
             print(f"\nTraining dealer '{dealer}' (rows={len(ddf)}) ...")
 
-            # Build X for this dealer
-            X = ddf[feature_cols].astype(float)
+            # Build X as a DataFrame, not X.values
+            # This keeps feature names attached to the data, which helps
+            # avoid sklearn warnings later when predicting with DataFrames.
+            X = ddf[feature_cols].copy().astype(float)
 
-            # Build pipeline 
             pipeline = build_pipeline(
                 k=k,
                 random_state=random_state,
                 quantile_n=quantile_n,
             )
 
-            # Cap QuantileTransformer n_quantiles to <= n_samples for this dealer
+            # QuantileTransformer requires n_quantiles <= number of samples.
+            # We cap it here to avoid warnings or errors for smaller dealers.
             n_samples = len(X)
             pipeline.named_steps["scaler"].n_quantiles = min(
                 pipeline.named_steps["scaler"].n_quantiles,
-                max(10, n_samples)
+                max(10, n_samples),
             )
 
-            # Train + predict clusters
-            labels = pipeline.fit_predict(X.values)
+            # Train pipeline and predict cluster labels.
+            # Important: use X, not X.values.
+            labels = pipeline.fit_predict(X)
 
-            # Metrics need scaled X
-            X_scaled = pipeline.named_steps["scaler"].transform(X.values)
+            # Transform the same DataFrame for metric calculation.
+            X_scaled = pipeline.named_steps["scaler"].transform(X)
             metrics = compute_metrics(X_scaled, labels)
             all_metrics.append(metrics)
 
-            # Log dealer-specific metrics & params (child run in mlflow - ie. per dealer params)
+            # -------------------------------------------------------
+            # Nested MLflow run for this dealer
+            # -------------------------------------------------------
+
             with mlflow.start_run(run_name=f"dealer={dealer}", nested=True):
                 mlflow.log_param("dealer", dealer)
                 mlflow.log_param("dealer_rows", int(len(ddf)))
                 mlflow.log_param("k", k)
 
-                for mk, mv in metrics.items():
-                    mlflow.log_metric(mk, mv)
+                for metric_name, metric_value in metrics.items():
+                    mlflow.log_metric(metric_name, metric_value)
 
-                # Predictions artifact
+                # Save cluster predictions for this dealer
                 preds = ddf[id_cols].copy()
                 preds["dealer"] = dealer
                 preds["cluster"] = labels
 
-                # save predictions to csv using safe dealer name 
                 pred_path = os.path.join(preds_dir, f"predictions_{d_safe}_k{k}.csv")
                 preds.to_csv(pred_path, index=False)
-                # log predictions artificat 
                 mlflow.log_artifact(pred_path, artifact_path="predictions")
 
-                # Log model artifact to MLflow (like professor)
-                mlflow.sklearn.log_model(pipeline, "model")
+                # Log model to MLflow
+                mlflow.sklearn.log_model(pipeline, name="model")
 
-                # Save locally 
+                # Save model locally as a pickle file
                 model_path = os.path.join(models_dir, f"pipeline_{d_safe}_k{k}.pkl")
                 with open(model_path, "wb") as f:
                     pickle.dump(pipeline, f)
@@ -208,7 +370,10 @@ def main():
 
                 all_preds.append(preds)
 
-        # Log average metrics to parent run so the main MLflow table shows scores too
+        # -----------------------------------------------------------
+        # Parent-run summary outputs
+        # -----------------------------------------------------------
+
         if all_metrics:
             avg_silhouette = pd.Series([m["silhouette"] for m in all_metrics]).mean()
             avg_calinski = pd.Series([m["calinski_harabasz"] for m in all_metrics]).mean()
@@ -218,7 +383,6 @@ def main():
             mlflow.log_metric("calinski_harabasz", float(avg_calinski))
             mlflow.log_metric("davies_bouldin", float(avg_davies))
 
-        # Save combined predictions 
         if all_preds:
             combined = pd.concat(all_preds, ignore_index=True)
             combined_path = os.path.join(preds_dir, f"predictions_all_dealers_k{k}.csv")
