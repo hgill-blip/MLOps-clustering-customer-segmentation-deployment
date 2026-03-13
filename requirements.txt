@@ -14,7 +14,8 @@ scikit-learn==1.8.0
 umap-learn==0.5.11
 mlflow==3.10.0
 scikit-learn==1.8.0
-dvc==3.66.1
-dvc-s3==3.3.0
+dvc
+dvc-s3
+dagshub
 flask
 flasgger
