@@ -1,5 +1,5 @@
 """ 
-app.py — Flask REST API for the churn prediction service. 
+app.py — Flask REST API
 """
 
 import os
