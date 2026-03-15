@@ -865,7 +865,7 @@ def predict_v1():
           properties:
             dealer_name:
               type: string
-              example: Go Honda
+              example: "Go Honda"
             appointment_count:
               type: integer
               example: 3
@@ -918,7 +918,7 @@ def predict_v1():
               type: integer
               example: 1
           example:
-            dealer_name: Go Honda
+            dealer_name: "Go Honda"
             appointment_count: 3
             car_age: 5
             cust_pay_freq: 2
@@ -941,26 +941,25 @@ def predict_v1():
         description: Cluster prediction for version v1
         examples:
           application/json:
-            api_version: v1
+            api_version: "v1"
             cluster: 3
-            dealer_name: Go Honda
+            dealer_name: "Go Honda"
             k: 4
-            model_file: pipeline_go_honda_k4.pkl
-            model_version: v1
+            model_file: "pipeline_go_honda_k4.pkl"
+            model_version: "v1"
             prediction: 3
             probability: null
       400:
         description: Validation error
         examples:
           application/json:
-            error: Missing required features: anytime_loyal
+            error: "Missing required features: anytime_loyal"
       404:
         description: Model not found for the given dealer/version
         examples:
           application/json:
-            error: No model found for dealer 'Go Honda' in v1
+            error: "No model found for dealer 'Go Honda' in v1"
     """
-    
     return predict_for_version("v1")
 
 
@@ -987,7 +986,7 @@ def predict_v2():
           properties:
             dealer_name:
               type: string
-              example: Go Honda
+              example: "Go Honda"
             appointment_count:
               type: integer
               example: 3
@@ -1040,7 +1039,7 @@ def predict_v2():
               type: integer
               example: 1
           example:
-            dealer_name: Go Honda
+            dealer_name: "Go Honda"
             appointment_count: 3
             car_age: 5
             cust_pay_freq: 2
@@ -1063,24 +1062,24 @@ def predict_v2():
         description: Cluster prediction for version v2
         examples:
           application/json:
-            api_version: v2
+            api_version: "v2"
             cluster: 3
-            dealer_name: Go Honda
+            dealer_name: "Go Honda"
             k: 4
-            model_file: pipeline_go_honda_k4.pkl
-            model_version: v2
+            model_file: "pipeline_go_honda_k4.pkl"
+            model_version: "v2"
             prediction: 3
             probability: null
       400:
         description: Validation error
         examples:
           application/json:
-            error: Missing required features: anytime_loyal
+            error: "Missing required features: anytime_loyal"
       404:
         description: Model not found for the given dealer/version
         examples:
           application/json:
-            error: No model found for dealer 'Go Honda' in v2
+            error: "No model found for dealer 'Go Honda' in v2"
     """
     return predict_for_version("v2")
 
