@@ -31,6 +31,32 @@ That means the pipeline should be run before testing:
 2. feature_engineering.py
 3. tune.py
 4. promote_models.py
+
+
+Valid Payload:
+curl -X POST http://127.0.0.1:5000/v2/predict \
+-H "Content-Type: application/json" \
+-d '{
+"dealer_name":"Go Honda",
+"appointment_count":3,
+"car_age":5,
+"cust_pay_freq":2,
+"warr_pay_freq":1,
+"make_match":1,
+"cust_pay_sum":500,
+"warr_pay_sum":200,
+"both_pay_sum":700,
+"cost_sum":900,
+"cust_pay_mean":250,
+"warr_pay_mean":200,
+"both_pay_mean":350,
+"cost_mean":450,
+"median_distance":10,
+"mean_distance":12,
+"app_freq":0.5,
+"anytime_loyal":1
+}'
+
 """
 
 from __future__ import annotations
