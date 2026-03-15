@@ -670,26 +670,41 @@ def health():
     """
     Health check endpoint.
 
-    What this endpoint does
-    -----------------------
+    What this endpoint does:
+    
     Returns a simple status response showing that the API is running
     and how many dealer models were loaded for each version.
 
-    Why this endpoint matters
-    -------------------------
+    Why this endpoint matters:
+
     It is useful for:
     - confirming the service has started successfully
     - checking model availability
     - supporting automated tests or deployment checks
 
-    Returns
-    -------
+    Returns:
     flask.Response
         JSON object containing API health information.
-    ---
+    
     responses:
       200:
         description: Service health and loaded model counts.
+
+    ---
+    tags:
+      - System
+    responses:
+      200:
+        description: Service health and loaded model counts
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: ok
+            versions_loaded:
+              type: object
+              example: {"v1": 7, "v2": 7}
     """
     version_counts = {
         version: len(version_models)
@@ -709,27 +724,32 @@ def info():
     """
     API information endpoint.
 
-    What this endpoint does
-    -----------------------
-    Returns high-level metadata about the API, including:
-    - available endpoints
-    - available versions
-    - expected input schema
-    - example payload
+    Returns high-level metadata about the API, including available endpoints,
+    available versions, the expected input schema, and an example payload.
 
-    Why this endpoint matters
-    -------------------------
-    This is a convenient self-documenting entry point for teammates,
-    instructors, and testers who need to understand how to call the API.
+    This endpoint acts as a self-documenting entry point for teammates,
+    instructors, and testers who want to understand how to interact with the API.
 
-    Returns
-    -------
-    flask.Response
-        JSON object describing the API contract.
     ---
+    tags:
+      - System
     responses:
       200:
-        description: API description, endpoints, input format, and example payload.
+        description: API description, endpoints, input format, and example payload
+        schema:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Dealer-Specific Customer Clustering API
+            endpoints:
+              type: object
+            versions_available:
+              type: array
+              items:
+                type: string
+            required_input_format:
+              type: object
     """
     numerical_features = [f for f in REQUIRED_FEATURES if f not in BOOLEAN_LIKE_COLUMNS]
     categorical_features = ["dealer_name"]
@@ -760,16 +780,12 @@ def predict_v1():
     """
     Prediction endpoint for deployment version v1.
 
-    What this endpoint does
-    -----------------------
     Sends the incoming payload to the shared version-aware prediction logic,
-    using the models stored under `models/v1/`.
+    using the models stored under models/v1/.
 
-    Returns
-    -------
-    flask.Response
-        Prediction response or validation error.
     ---
+    tags:
+      - Predictions
     consumes:
       - application/json
     parameters:
@@ -778,13 +794,32 @@ def predict_v1():
         required: true
         schema:
           type: object
+          example:
+            dealer_name: Go Honda
+            appointment_count: 3
+            car_age: 5
+            cust_pay_freq: 2
+            warr_pay_freq: 1
+            make_match: 1
+            cust_pay_sum: 500
+            warr_pay_sum: 200
+            both_pay_sum: 700
+            cost_sum: 900
+            cust_pay_mean: 250
+            warr_pay_mean: 200
+            both_pay_mean: 350
+            cost_mean: 450
+            median_distance: 10
+            mean_distance: 12
+            app_freq: 0.5
+            anytime_loyal: 1
     responses:
       200:
-        description: Cluster prediction for version v1.
+        description: Cluster prediction for version v1
       400:
-        description: Validation error.
+        description: Validation error
       404:
-        description: Model not found for the given dealer/version.
+        description: Model not found for the given dealer/version
     """
     return predict_for_version("v1")
 
@@ -794,16 +829,12 @@ def predict_v2():
     """
     Prediction endpoint for deployment version v2.
 
-    What this endpoint does
-    -----------------------
     Sends the incoming payload to the shared version-aware prediction logic,
-    using the models stored under `models/v2/`.
+    using the models stored under models/v2/.
 
-    Returns
-    -------
-    flask.Response
-        Prediction response or validation error.
     ---
+    tags:
+      - Predictions
     consumes:
       - application/json
     parameters:
@@ -812,13 +843,32 @@ def predict_v2():
         required: true
         schema:
           type: object
+          example:
+            dealer_name: Go Honda
+            appointment_count: 3
+            car_age: 5
+            cust_pay_freq: 2
+            warr_pay_freq: 1
+            make_match: 1
+            cust_pay_sum: 500
+            warr_pay_sum: 200
+            both_pay_sum: 700
+            cost_sum: 900
+            cust_pay_mean: 250
+            warr_pay_mean: 200
+            both_pay_mean: 350
+            cost_mean: 450
+            median_distance: 10
+            mean_distance: 12
+            app_freq: 0.5
+            anytime_loyal: 1
     responses:
       200:
-        description: Cluster prediction for version v2.
+        description: Cluster prediction for version v2
       400:
-        description: Validation error.
+        description: Validation error
       404:
-        description: Model not found for the given dealer/version.
+        description: Model not found for the given dealer/version
     """
     return predict_for_version("v2")
 
