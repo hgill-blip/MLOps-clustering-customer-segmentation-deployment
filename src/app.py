@@ -670,25 +670,13 @@ def health():
     """
     Health check endpoint.
 
-    What this endpoint does:
-    
-    Returns a simple status response showing that the API is running
-    and how many dealer models were loaded for each version.
+    Returns a simple status response confirming that the API is running
+    and indicating how many dealer models were loaded for each version.
 
-    Why this endpoint matters:
-
-    It is useful for:
-    - confirming the service has started successfully
+    This endpoint is useful for:
+    - verifying that the service started successfully
     - checking model availability
-    - supporting automated tests or deployment checks
-
-    Returns:
-    flask.Response
-        JSON object containing API health information.
-    
-    responses:
-      200:
-        description: Service health and loaded model counts.
+    - supporting automated monitoring or deployment checks
 
     ---
     tags:
@@ -704,7 +692,9 @@ def health():
               example: ok
             versions_loaded:
               type: object
-              example: {"v1": 7, "v2": 7}
+              example:
+                v1: 7
+                v2: 7
     """
     version_counts = {
         version: len(version_models)
@@ -744,12 +734,89 @@ def info():
               example: Dealer-Specific Customer Clustering API
             endpoints:
               type: object
+              example:
+                health: GET /health
+                info: GET /info
+                predict_v1: POST /v1/predict
+                predict_v2: POST /v2/predict
+                swagger: GET /apidocs/
             versions_available:
               type: array
               items:
                 type: string
+              example:
+                - v1
+                - v2
             required_input_format:
               type: object
+              properties:
+                numerical_features:
+                  type: array
+                  items:
+                    type: string
+                categorical_features:
+                  type: array
+                  items:
+                    type: string
+                binary_features:
+                  type: array
+                  items:
+                    type: string
+                example:
+                  type: object
+        examples:
+          application/json:
+            message: Dealer-Specific Customer Clustering API
+            endpoints:
+              health: GET /health
+              info: GET /info
+              predict_v1: POST /v1/predict
+              predict_v2: POST /v2/predict
+              swagger: GET /apidocs/
+            versions_available:
+              - v1
+              - v2
+            required_input_format:
+              numerical_features:
+                - appointment_count
+                - car_age
+                - cust_pay_freq
+                - warr_pay_freq
+                - cust_pay_sum
+                - warr_pay_sum
+                - both_pay_sum
+                - cost_sum
+                - cust_pay_mean
+                - warr_pay_mean
+                - both_pay_mean
+                - cost_mean
+                - median_distance
+                - mean_distance
+                - app_freq
+              categorical_features:
+                - dealer_name
+              binary_features:
+                - anytime_loyal
+                - make_match
+              example:
+                dealer_name: Go Honda
+                appointment_count: 3
+                car_age: 5
+                cust_pay_freq: 2
+                warr_pay_freq: 1
+                make_match: 1
+                cust_pay_sum: 500
+                warr_pay_sum: 200
+                both_pay_sum: 700
+                cost_sum: 900
+                cust_pay_mean: 250
+                warr_pay_mean: 200
+                both_pay_mean: 350
+                cost_mean: 450
+                median_distance: 10
+                mean_distance: 12
+                app_freq: 0.5
+                anytime_loyal: 1
     """
     numerical_features = [f for f in REQUIRED_FEATURES if f not in BOOLEAN_LIKE_COLUMNS]
     categorical_features = ["dealer_name"]
@@ -792,8 +859,64 @@ def predict_v1():
       - in: body
         name: payload
         required: true
+        description: Input features for a single dealer-specific customer prediction
         schema:
           type: object
+          properties:
+            dealer_name:
+              type: string
+              example: Go Honda
+            appointment_count:
+              type: integer
+              example: 3
+            car_age:
+              type: integer
+              example: 5
+            cust_pay_freq:
+              type: integer
+              example: 2
+            warr_pay_freq:
+              type: integer
+              example: 1
+            make_match:
+              type: integer
+              example: 1
+            cust_pay_sum:
+              type: number
+              example: 500
+            warr_pay_sum:
+              type: number
+              example: 200
+            both_pay_sum:
+              type: number
+              example: 700
+            cost_sum:
+              type: number
+              example: 900
+            cust_pay_mean:
+              type: number
+              example: 250
+            warr_pay_mean:
+              type: number
+              example: 200
+            both_pay_mean:
+              type: number
+              example: 350
+            cost_mean:
+              type: number
+              example: 450
+            median_distance:
+              type: number
+              example: 10
+            mean_distance:
+              type: number
+              example: 12
+            app_freq:
+              type: number
+              example: 0.5
+            anytime_loyal:
+              type: integer
+              example: 1
           example:
             dealer_name: Go Honda
             appointment_count: 3
@@ -816,11 +939,28 @@ def predict_v1():
     responses:
       200:
         description: Cluster prediction for version v1
+        examples:
+          application/json:
+            api_version: v1
+            cluster: 3
+            dealer_name: Go Honda
+            k: 4
+            model_file: pipeline_go_honda_k4.pkl
+            model_version: v1
+            prediction: 3
+            probability: null
       400:
         description: Validation error
+        examples:
+          application/json:
+            error: Missing required features: anytime_loyal
       404:
         description: Model not found for the given dealer/version
+        examples:
+          application/json:
+            error: No model found for dealer 'Go Honda' in v1
     """
+    
     return predict_for_version("v1")
 
 
@@ -841,8 +981,64 @@ def predict_v2():
       - in: body
         name: payload
         required: true
+        description: Input features for a single dealer-specific customer prediction
         schema:
           type: object
+          properties:
+            dealer_name:
+              type: string
+              example: Go Honda
+            appointment_count:
+              type: integer
+              example: 3
+            car_age:
+              type: integer
+              example: 5
+            cust_pay_freq:
+              type: integer
+              example: 2
+            warr_pay_freq:
+              type: integer
+              example: 1
+            make_match:
+              type: integer
+              example: 1
+            cust_pay_sum:
+              type: number
+              example: 500
+            warr_pay_sum:
+              type: number
+              example: 200
+            both_pay_sum:
+              type: number
+              example: 700
+            cost_sum:
+              type: number
+              example: 900
+            cust_pay_mean:
+              type: number
+              example: 250
+            warr_pay_mean:
+              type: number
+              example: 200
+            both_pay_mean:
+              type: number
+              example: 350
+            cost_mean:
+              type: number
+              example: 450
+            median_distance:
+              type: number
+              example: 10
+            mean_distance:
+              type: number
+              example: 12
+            app_freq:
+              type: number
+              example: 0.5
+            anytime_loyal:
+              type: integer
+              example: 1
           example:
             dealer_name: Go Honda
             appointment_count: 3
@@ -865,10 +1061,26 @@ def predict_v2():
     responses:
       200:
         description: Cluster prediction for version v2
+        examples:
+          application/json:
+            api_version: v2
+            cluster: 3
+            dealer_name: Go Honda
+            k: 4
+            model_file: pipeline_go_honda_k4.pkl
+            model_version: v2
+            prediction: 3
+            probability: null
       400:
         description: Validation error
+        examples:
+          application/json:
+            error: Missing required features: anytime_loyal
       404:
         description: Model not found for the given dealer/version
+        examples:
+          application/json:
+            error: No model found for dealer 'Go Honda' in v2
     """
     return predict_for_version("v2")
 
