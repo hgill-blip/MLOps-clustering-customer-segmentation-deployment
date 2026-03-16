@@ -1,12 +1,18 @@
-.PHONY: venv preprocess feature_engineering train clustering_visuals tests mlflow-ui clean dvc-push dvc-pull tune all
+.PHONY: venv preprocess feature_engineering train tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all
 
-# Create virtual environment and install dependencies
+# ------------------------------------------------------------------
+# Environment setup
+# ------------------------------------------------------------------
+
 venv:
 	python3 -m venv .venv
 	.venv/bin/pip install --upgrade pip
 	.venv/bin/pip install -r requirements.txt
 
-# Run individual pipeline steps
+# ------------------------------------------------------------------
+# Pipeline stages
+# ------------------------------------------------------------------
+
 preprocess:
 	.venv/bin/python src/preprocess.py
 
@@ -16,43 +22,60 @@ feature_engineering:
 train:
 	.venv/bin/python src/train.py
 
-clustering_visuals:
-	.venv/bin/python src/clustering_visuals.py
-
 tune:
 	.venv/bin/python src/tune.py --config config/default.yaml
 
-# Run tests
+promote:
+	.venv/bin/python src/promote_models.py --config config/default.yaml
+
+clustering_visuals:
+	.venv/bin/python src/clustering_visuals.py --config config/default.yaml
+
+# ------------------------------------------------------------------
+# Testing and serving
+# ------------------------------------------------------------------
+
 tests:
-	.venv/bin/python -m pytest tests/
+	.venv/bin/python -m pytest tests/test_api.py -v
 
-# Run full pipeline
-all:
-	.venv/bin/python src/preprocess.py
-	.venv/bin/python src/feature_engineering.py
-	.venv/bin/python src/train.py
-	.venv/bin/python src/clustering_visuals.py
+api:
+	.venv/bin/python src/app.py
 
-# Launch MLflow UI
 mlflow-ui:
 	.venv/bin/mlflow ui --backend-store-uri mlruns
 
+# ------------------------------------------------------------------
 # DVC commands
+# ------------------------------------------------------------------
+
 dvc-push:
 	.venv/bin/dvc push
 
 dvc-pull:
 	.venv/bin/dvc pull
 
-# Run Flask API server
-api:
-	.venv/bin/python src/app.py
+# ------------------------------------------------------------------
+# End-to-end workflows
+# ------------------------------------------------------------------
 
-# Delete the virtual environment
+all: preprocess feature_engineering train tune promote clustering_visuals
+
+check: all tests
+
+# ------------------------------------------------------------------
+# Cleanup
+# ------------------------------------------------------------------
+
 clean:
+	rm -rf __pycache__
+	rm -rf .pytest_cache
+	rm -rf mlruns
+	rm -rf outputs
+	rm -rf models/v*
+	rm -f models/*.pkl
+	rm -f models/registry.csv
+	rm -f data/processed/*.csv
+	rm -f data/features/*.csv
+
+clean-all: clean
 	rm -rf .venv
-
-.PHONY: clean-all
-
-clean-all:
-	rm -rf .venv __pycache__ .pytest_cache mlruns outputs models/*.pkl data/processed/*.csv data/features/*.csvve

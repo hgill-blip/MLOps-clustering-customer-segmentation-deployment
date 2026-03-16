@@ -1,14 +1,27 @@
+# requirements.txt
+# ----------------
+# Python dependencies for the Go Auto customer segmentation project
+
+# Core data handling
 matplotlib==3.10.8
 numpy==2.4.2
-openpyxl==3.1.5
 pandas==2.3.3
-pytest==9.0.2
 PyYAML==6.0.3
+
+# Machine learning
 scikit-learn==1.8.0
 umap-learn==0.5.11
 mlflow==3.10.0
-dvc
-dvc-s3
-dagshub
-flask
-flasgger
+
+# API and testing
+flask==3.1.1
+flasgger==0.9.7.1
+pytest==9.0.2
+
+# Optional spreadsheet support
+openpyxl==3.1.5
+
+# Data versioning / experiment tracking
+dvc==3.63.0
+dvc-s3==3.2.2
+dagshub==0.5.9
