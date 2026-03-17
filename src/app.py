@@ -1081,7 +1081,7 @@ def predict_v2():
         description: Model not found for the given dealer/version
         examples:
           application/json:
-            error: "No model found for dealer 'Go Honda' in v2
+            error: "No model found for dealer 'Go Honda' in v2"
     """
 
 
