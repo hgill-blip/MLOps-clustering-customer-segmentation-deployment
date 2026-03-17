@@ -160,8 +160,6 @@ cd <your-repository-folder>
 python -m venv .venv
 source .venv/bin/activate
 
-pip install --upgrade pip
-pip install -r requirements.txt
 ```
 
 ### 2. Install Dependencies
@@ -191,6 +189,9 @@ make tune
 make promote
 make clustering_visuals
 ```
+
+- Connect to Dagshub/DVC
+
 
 - Run the api
 
