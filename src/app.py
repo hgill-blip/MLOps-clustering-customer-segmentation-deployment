@@ -7,7 +7,6 @@ Purpose
 -------
 Serve promoted dealer-specific clustering models through a Flask API.
 
-"""
 
 What this module does
 ---------------------
@@ -1082,8 +1081,10 @@ def predict_v2():
         description: Model not found for the given dealer/version
         examples:
           application/json:
-            error: "No model found for dealer 'Go Honda' in v2"
+            error: "No model found for dealer 'Go Honda' in v2
     """
+
+
     return predict_for_version("v2")
 
 
@@ -1092,6 +1093,7 @@ def predict_v2():
 # -------------------------------------------------------------------
 # This block only runs when the file is executed directly.
 # It does not run when the app is imported by tests.
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(debug=True, host="0.0.0.0", port=port)
