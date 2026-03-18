@@ -195,10 +195,10 @@ make all
 ```
 
 - This will:
-preprocess data
-generate features
-train models
-promote models into deployment versions
+-- preprocess data
+-- generate features
+-- train models
+-- promote models into deployment versions
 
 ### 3. Run the API
 
