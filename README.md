@@ -162,24 +162,63 @@ source .venv/bin/activate
 
 ```
 
-### 2. Install Dependencies
+### 3. Install Dependencies
 
 ```bash
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## Running the Project
-
-### Use the makefile
-
-- create virtual env
+### 4. Pull data using DVC
 
 ```bash
-make venv
+make dvc-pull
 ```
 
-- Run each stage individually
+- If you encounter conflicts with local files, use:
+```bash
+dvc pull --force
+```
+
+## Running the Project
+
+### 1. Pull data using DVC (if not already done)
+
+```bash
+make dvc-pull
+```
+
+### 2. Run the full pipeline (recommended)
+
+```bash
+make all
+```
+
+- This will:
+preprocess data
+generate features
+train models
+promote models into deployment versions
+
+### 3. Run the API
+
+```bash
+make api
+```
+
+The API will be available at:
+http://127.0.0.1:5000
+
+Swagger documentation:
+http://127.0.0.1:5000/apidocs/
+
+### 4. Run tests
+
+```bash
+make tests
+```
+
+### 4. Run tests (Optional)
 
 ```bash
 make preprocess
@@ -189,33 +228,6 @@ make tune
 make promote
 make clustering_visuals
 ```
-
-- Connect to Dagshub/DVC
-
-
-- Run the api
-
-```bash
-make api
-```
-
-- Run tests
-
-```bash
-make tests
-```
-
-- Run the full deployment-oriented workflow
-
-```bash
-make all
-```
-
-### API Overview:
-
-The server starts on:
-
-http://127.0.0.1:5000
 
 
 ## Endpoint Table
