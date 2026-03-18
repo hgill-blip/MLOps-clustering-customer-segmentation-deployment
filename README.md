@@ -221,10 +221,19 @@ make api
 ```
 
 The API will be available at:
-http://127.0.0.1:5000
+
+* **Local environment:**
+  http://127.0.0.1:5000
+
+* **GitHub Codespaces:**
+  Use the forwarded URL shown in the Ports tab, for example:
+  https://<your-codespace-name>-5000.app.github.dev
 
 Swagger documentation:
-http://127.0.0.1:5000/apidocs/
+
+* Local: http://127.0.0.1:5000/apidocs/
+* Codespaces: https://<your-codespace-name>-5000.app.github.dev/apidocs/
+
 
 ### 4. Run tests
 
