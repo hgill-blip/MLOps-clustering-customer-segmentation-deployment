@@ -147,7 +147,7 @@ The project is designed as a staged pipeline:
 
 ## Setup
 
-### 1. Clone the repository
+### 1. Clone the repository (skip if using Codespaces)
 
 ```bash
 git clone <your-repository-url>
@@ -171,6 +171,12 @@ pip install -r requirements.txt
 
 ### 4. Configure DVC Remote (Dagshub)
 
+- First, verify the remote name:
+```bash
+dvc remote list
+```
+
+- Then configure credentials (replace with your keys):
 ```bash
 dvc remote modify origin access_key_id <your-access-key>
 dvc remote modify origin secret_access_key <your-secret-key>
@@ -184,13 +190,7 @@ make dvc-pull
 
 ## Running the Project
 
-### 1. Pull data using DVC (if not already done)
-
-```bash
-make dvc-pull
-```
-
-### 2. Run the full pipeline
+### 1. Run the full pipeline
 
 ```bash
 make all
@@ -203,7 +203,7 @@ make all
    - promote models into deployment versions
 
 
-### 4. Run individually (Optional)
+### 2. Run individually (Optional)
 
 ```bash
 make preprocess
