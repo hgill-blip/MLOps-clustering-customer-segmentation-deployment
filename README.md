@@ -169,15 +169,17 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Pull data using DVC
+### 4. Configure DVC Remote (Dagshub)
+
+```bash
+dvc remote modify origin access_key_id <your-access-key>
+dvc remote modify origin secret_access_key <your-secret-key>
+```
+
+### 5. Pull data using DVC
 
 ```bash
 make dvc-pull
-```
-
-- If you encounter conflicts with local files, use:
-```bash
-dvc pull --force
 ```
 
 ## Running the Project
@@ -188,17 +190,29 @@ dvc pull --force
 make dvc-pull
 ```
 
-### 2. Run the full pipeline (recommended)
+### 2. Run the full pipeline
 
 ```bash
 make all
 ```
 
 - This will:
--- preprocess data
--- generate features
--- train models
--- promote models into deployment versions
+   -preprocess data
+   - generate features
+   - train models
+   - promote models into deployment versions
+
+
+### 4. Run individually (Optional)
+
+```bash
+make preprocess
+make feature_engineering
+make train
+make tune
+make promote
+make clustering_visuals
+```
 
 ### 3. Run the API
 
@@ -218,16 +232,7 @@ http://127.0.0.1:5000/apidocs/
 make tests
 ```
 
-### 4. Run tests (Optional)
 
-```bash
-make preprocess
-make feature_engineering
-make train
-make tune
-make promote
-make clustering_visuals
-```
 
 
 ## Endpoint Table
