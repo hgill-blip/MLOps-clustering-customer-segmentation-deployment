@@ -1,0 +1,40 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Data not needed by api
+data/
+
+# DVC
+.dvc/
+
+# Experiment tracking
+mlruns/
+mlflow.db
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+
+# Docker control files
+Dockerfile
+dockerfile.mlflow
+docker-compose.yml
+.dockerignoredocke
+
+
+# Tests
+tests/
+
+pytest.ini
+
+# Logs
+logs/
+
+# Documentation
+*.md

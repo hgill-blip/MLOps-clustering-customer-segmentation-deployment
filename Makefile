@@ -1,4 +1,4 @@
-.PHONY: venv preprocess feature_engineering train tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all
+.PHONY: venv preprocess feature_engineering train tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all docker-build docker-run docker-stop docker-rm docker-logs docker-shell docker-rebuild
 
 # ------------------------------------------------------------------
 # Environment setup
@@ -53,6 +53,34 @@ dvc-push:
 
 dvc-pull:
 	.venv/bin/dvc pull
+
+# ------------------------------------------------------------------
+# Docker commands
+# ------------------------------------------------------------------
+
+docker-build:
+	docker build -t goauto-api .
+
+docker-run:
+	docker run -p 5000:5000 --name goauto-api -d goauto-api
+
+docker-stop:
+	docker stop goauto-api
+
+docker-rm:
+	docker rm goauto-api
+
+docker-logs:
+	docker logs goauto-api
+
+docker-shell:
+	docker exec -it goauto-api bash
+
+docker-rebuild:
+	-docker stop goauto-api
+	-docker rm goauto-api
+	docker build -t goauto-api .
+	docker run -p 5000:5000 --name goauto-api -d goauto-api
 
 # ------------------------------------------------------------------
 # End-to-end workflows

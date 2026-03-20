@@ -666,7 +666,32 @@ print("Loaded versioned models:")
 for version, version_models in models_by_version.items():
     print(f"  {version}: {len(version_models)} dealer models")
 
+@app.route("/", methods=["GET"])
+def home():
+    """
+    Simple homepage route for the API.
 
+    Why this route is useful:
+    - gives a friendly landing response
+    - shows that the API is running
+    - tells users where to go next
+    """
+    return jsonify({
+        "message": "Dealer-Specific Customer Clustering API",
+        "status": "running",
+        "description": "This API serves versioned dealer-specific clustering predictions.",
+        "available_endpoints": {
+            "health": "/health",
+            "info": "/info",
+            "predict_v1": "/v1/predict",
+            "predict_v2": "/v2/predict",
+            "swagger_docs": "/apidocs/"
+        },
+        "versions_available": list(models_by_version.keys())
+    }), 200
+
+
+    
 @app.route("/health", methods=["GET"])
 def health():
     """

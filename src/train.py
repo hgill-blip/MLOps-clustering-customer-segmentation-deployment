@@ -389,7 +389,9 @@ def main():
     # ------------------------------------------------------------------
     # Configure MLflow tracking
     # ------------------------------------------------------------------
-    mlflow.set_tracking_uri(cfg["mlflow"]["tracking_uri"])
+ 
+
+    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"]))
     mlflow.set_experiment(cfg["mlflow"]["experiment_name"])
 
     # ------------------------------------------------------------------
