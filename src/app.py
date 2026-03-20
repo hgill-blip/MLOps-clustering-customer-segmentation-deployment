@@ -86,6 +86,7 @@ import os
 import pickle
 import re
 from pathlib import Path
+import logging
 
 import pandas as pd
 from flasgger import Swagger
@@ -96,7 +97,21 @@ try:
 except ModuleNotFoundError:
     from utils.config import load_config
 
+# ---- Logging configuration ----
 
+log_dir = os.environ.get("LOG_DIR", "logs")
+os.makedirs(log_dir, exist_ok=True)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(os.path.join(log_dir, "api.log")),
+    ],
+)
+
+logger = logging.getLogger("goauto_api")
 # -------------------------------------------------------------------
 # Flask application setup
 # -------------------------------------------------------------------
@@ -260,8 +275,8 @@ def load_models_for_version(model_dir: Path) -> dict:
             summary_map = {}
 
     if not model_dir.exists():
-        print(f"Model directory not found: {model_dir}")
-        return loaded_models
+      logger.warning("Model directory not found: %s", model_dir)
+      return loaded_models
 
     for file_name in os.listdir(model_dir):
         if not file_name.endswith(".pkl"):
@@ -269,8 +284,8 @@ def load_models_for_version(model_dir: Path) -> dict:
 
         parsed = parse_model_filename(file_name)
         if parsed is None:
-            print(f"Skipping unrecognized model filename: {file_name}")
-            continue
+          logger.warning("Skipping unrecognized model filename: %s", file_name)
+          continue
 
         dealer_safe, k_value = parsed
         model_path = model_dir / file_name
@@ -594,6 +609,14 @@ def predict_one_record(version: str, record: dict) -> dict:
     yhat = model.predict(X)
     cluster = yhat[0].item() if hasattr(yhat[0], "item") else yhat[0]
 
+    logger.info(
+    "Prediction successful | version=%s dealer=%s cluster=%s model=%s",
+    version,
+    dealer_name,
+    cluster,
+    model_info["file_name"],
+)
+
     return {
         "prediction": cluster,
         "probability": None,
@@ -634,12 +657,14 @@ def predict_for_version(version: str):
     json_data = request.get_json(silent=True)
 
     if json_data is None or json_data == "":
+        logger.warning("No input data provided")
         return jsonify({"error": "No input data provided"}), 400
 
     is_batch = isinstance(json_data, list)
     records = json_data if is_batch else [json_data]
 
     if not records:
+        logger.warning("no input data provided")
         return jsonify({"error": "No input data provided"}), 400
 
     try:
@@ -647,12 +672,16 @@ def predict_for_version(version: str):
         return jsonify(responses if is_batch else responses[0]), 200
 
     except ValidationError as e:
+        logger.warning("validation failed")
         return jsonify({"error": str(e)}), 400
 
     except FileNotFoundError as e:
+        logger.warning("Model lookup failed")
         return jsonify({"error": str(e)}), 404
 
     except Exception as e:
+        logger.error("prediction failed")
+
         return jsonify({"error": str(e)}), 500
 
 
@@ -662,10 +691,12 @@ def predict_for_version(version: str):
 # This is important because we do not want to re-open pickle files on every request.
 models_by_version = load_all_versioned_models()
 
-print("Loaded versioned models:")
-for version, version_models in models_by_version.items():
-    print(f"  {version}: {len(version_models)} dealer models")
 
+
+logger.info("Loaded versioned models:")
+for version, version_models in models_by_version.items():
+    logger.info("  %s: %d dealer models", version, len(version_models))
+    
 @app.route("/", methods=["GET"])
 def home():
     """
@@ -722,7 +753,9 @@ def health():
               example:
                 v1: 7
                 v2: 7
+
     """
+    logger.info("Health endpoint called")
     version_counts = {
         version: len(version_models)
         for version, version_models in models_by_version.items()
@@ -847,7 +880,7 @@ def info():
     """
     numerical_features = [f for f in REQUIRED_FEATURES if f not in BOOLEAN_LIKE_COLUMNS]
     categorical_features = ["dealer_name"]
-
+    logger.info("Info endpoint called")
     return jsonify(
         {
             "message": "Dealer-Specific Customer Clustering API",
@@ -1121,4 +1154,5 @@ def predict_v2():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
+    logger.info("Starting dealer-specific clustering API in development mode")
     app.run(debug=True, host="0.0.0.0", port=port)

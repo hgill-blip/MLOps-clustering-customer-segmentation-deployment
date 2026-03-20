@@ -19,4 +19,4 @@ mlflow.db
 .dvc/config.local
 
 # ---- IDE ----
-.vscode/
+.vscode/logs/

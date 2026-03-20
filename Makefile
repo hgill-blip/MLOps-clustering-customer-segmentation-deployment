@@ -1,4 +1,24 @@
-.PHONY: venv preprocess feature_engineering train tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all docker-build docker-run docker-stop docker-rm docker-logs docker-shell docker-rebuild
+.PHONY: venv preprocess feature_engineering train train-mlflow tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all \
+docker-build docker-run docker-stop docker-rm docker-logs docker-shell docker-rebuild \
+mlflow-docker-build mlflow-docker-run mlflow-docker-stop mlflow-docker-rm mlflow-docker-logs \
+docker-compose-up docker-compose-down docker-compose-logs api-logs mlflow-logs
+
+# ------------------------------------------------------------------
+# Variables
+# ------------------------------------------------------------------
+
+VENV_PYTHON = .venv/bin/python
+VENV_PIP = .venv/bin/pip
+VENV_DVC = .venv/bin/dvc
+VENV_MLFLOW = .venv/bin/mlflow
+
+API_IMAGE = goauto-api
+API_CONTAINER = goauto-api
+API_PORT = 5000
+
+MLFLOW_IMAGE = goauto-mlflow
+MLFLOW_CONTAINER = goauto-mlflow
+MLFLOW_PORT = 5001
 
 # ------------------------------------------------------------------
 # Environment setup
@@ -6,81 +26,122 @@
 
 venv:
 	python3 -m venv .venv
-	.venv/bin/pip install --upgrade pip
-	.venv/bin/pip install -r requirements.txt
+	$(VENV_PIP) install --upgrade pip
+	$(VENV_PIP) install -r requirements.txt
 
 # ------------------------------------------------------------------
 # Pipeline stages
 # ------------------------------------------------------------------
 
 preprocess:
-	.venv/bin/python src/preprocess.py
+	$(VENV_PYTHON) src/preprocess.py
 
 feature_engineering:
-	.venv/bin/python src/feature_engineering.py
+	$(VENV_PYTHON) src/feature_engineering.py
 
 train:
-	.venv/bin/python src/train.py
+	$(VENV_PYTHON) src/train.py
+
+train-mlflow:
+	MLFLOW_TRACKING_URI=http://127.0.0.1:$(MLFLOW_PORT) $(VENV_PYTHON) src/train.py
 
 tune:
-	.venv/bin/python src/tune.py --config config/default.yaml
+	$(VENV_PYTHON) src/tune.py --config config/default.yaml
 
 promote:
-	.venv/bin/python src/promote_models.py --config config/default.yaml
+	$(VENV_PYTHON) src/promote_models.py --config config/default.yaml
 
 clustering_visuals:
-	.venv/bin/python src/clustering_visuals.py --config config/default.yaml
+	$(VENV_PYTHON) src/clustering_visuals.py --config config/default.yaml
 
 # ------------------------------------------------------------------
 # Testing and serving
 # ------------------------------------------------------------------
 
 tests:
-	.venv/bin/python -m pytest tests/test_api.py -v
+	$(VENV_PYTHON) -m pytest tests/test_api.py -v
 
 api:
-	.venv/bin/python src/app.py
+	$(VENV_PYTHON) src/app.py
 
 mlflow-ui:
-	.venv/bin/mlflow ui --backend-store-uri mlruns
+	$(VENV_MLFLOW) ui --backend-store-uri mlruns
 
 # ------------------------------------------------------------------
 # DVC commands
 # ------------------------------------------------------------------
 
 dvc-push:
-	.venv/bin/dvc push
+	$(VENV_DVC) push
 
 dvc-pull:
-	.venv/bin/dvc pull
+	$(VENV_DVC) pull
 
 # ------------------------------------------------------------------
-# Docker commands
+# Single-container Docker commands (API only)
 # ------------------------------------------------------------------
 
 docker-build:
-	docker build -t goauto-api .
+	docker build -t $(API_IMAGE) .
 
 docker-run:
-	docker run -p 5000:5000 --name goauto-api -d goauto-api
+	docker run -p $(API_PORT):$(API_PORT) --name $(API_CONTAINER) -d $(API_IMAGE)
 
 docker-stop:
-	docker stop goauto-api
+	-docker stop $(API_CONTAINER)
 
 docker-rm:
-	docker rm goauto-api
+	-docker rm $(API_CONTAINER)
 
 docker-logs:
-	docker logs goauto-api
+	docker logs $(API_CONTAINER)
 
 docker-shell:
-	docker exec -it goauto-api bash
+	docker exec -it $(API_CONTAINER) bash
 
 docker-rebuild:
-	-docker stop goauto-api
-	-docker rm goauto-api
-	docker build -t goauto-api .
-	docker run -p 5000:5000 --name goauto-api -d goauto-api
+	-docker stop $(API_CONTAINER)
+	-docker rm $(API_CONTAINER)
+	docker build -t $(API_IMAGE) .
+	docker run -p $(API_PORT):$(API_PORT) --name $(API_CONTAINER) -d $(API_IMAGE)
+
+# ------------------------------------------------------------------
+# Manual Docker commands for MLflow container
+# ------------------------------------------------------------------
+
+mlflow-docker-build:
+	docker build -f Dockerfile.mlflow -t $(MLFLOW_IMAGE) .
+
+mlflow-docker-run:
+	docker run -p $(MLFLOW_PORT):$(MLFLOW_PORT) -v $(PWD)/mlruns:/app/mlruns --name $(MLFLOW_CONTAINER) -d $(MLFLOW_IMAGE)
+
+mlflow-docker-stop:
+	-docker stop $(MLFLOW_CONTAINER)
+
+mlflow-docker-rm:
+	-docker rm $(MLFLOW_CONTAINER)
+
+mlflow-docker-logs:
+	docker logs $(MLFLOW_CONTAINER)
+
+# ------------------------------------------------------------------
+# Docker Compose commands (API + MLflow together)
+# ------------------------------------------------------------------
+
+docker-compose-up:
+	docker compose up --build -d
+
+docker-compose-down:
+	docker compose down
+
+docker-compose-logs:
+	docker compose logs -f
+
+api-logs:
+	docker compose logs -f api
+
+mlflow-logs:
+	docker compose logs -f mlflow
 
 # ------------------------------------------------------------------
 # End-to-end workflows
