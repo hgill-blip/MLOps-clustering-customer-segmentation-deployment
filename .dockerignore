@@ -30,7 +30,6 @@ docker-compose.yml
 
 # Tests
 tests/
-
 pytest.ini
 
 # Logs
@@ -38,3 +37,4 @@ logs/
 
 # Documentation
 *.md
+
