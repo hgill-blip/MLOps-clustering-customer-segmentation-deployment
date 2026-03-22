@@ -246,7 +246,9 @@ make tests
 
 This project can also be run using Docker for a portable and reproducible API setup.
 
-The Docker image packages the Flask API, dependencies, and promoted model artifacts so the service can run consistently across environments.
+The Docker image packages the Flask API, dependencies, and promoted model artifacts so the service can run consistently across environments. 
+
+Note: Run your experiment first to train model before running docker container. 
 
 ### Build the Docker image
 
@@ -265,7 +267,11 @@ docker build -t goauto-api .
 '''docker logs goauto-api
 '''
 
-### Stop or remove docker
+### Train model
+'''docker compose run --rm api python src/train.py --config config/default.yaml 
+'''
+
+### Stop or remove docker container
 ''' docker stop goauto-api
 docker rm goauto-api
 '''
