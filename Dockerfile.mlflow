@@ -2,6 +2,7 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# this goes before workdr? as per instuructions 
 RUN pip install --no-cache-dir mlflow
 
 EXPOSE 5001
