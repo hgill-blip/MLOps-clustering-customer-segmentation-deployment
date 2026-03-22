@@ -27,5 +27,5 @@ dvc-s3==3.2.2
 dagshub==0.5.9
 pathspec==0.12.1
 
-
+# requirements for docker production 
 gunicorn
