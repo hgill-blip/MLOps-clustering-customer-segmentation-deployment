@@ -1,7 +1,7 @@
 .PHONY: venv preprocess feature_engineering train train-mlflow tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all \
 docker-build docker-run docker-stop docker-rm docker-logs docker-shell docker-rebuild \
 mlflow-docker-build mlflow-docker-run mlflow-docker-stop mlflow-docker-rm mlflow-docker-logs \
-docker-compose-up docker-compose-down docker-compose-logs api-logs mlflow-logs
+docker-compose-up docker-compose-down docker-compose-logs api-logs mlflow-logs docker-compose-train docker-compose-tune
 
 # ------------------------------------------------------------------
 # Variables
@@ -142,6 +142,12 @@ api-logs:
 
 mlflow-logs:
 	docker compose logs -f mlflow
+
+docker-compose-train:
+	docker compose run --rm api python src/train.py --config config/default.yaml 
+
+docker-compose-tune:
+	docker compose run --rm api python src/tune.py --config config/default.yaml
 
 # ------------------------------------------------------------------
 # End-to-end workflows
