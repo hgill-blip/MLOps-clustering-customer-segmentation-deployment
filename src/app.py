@@ -664,7 +664,7 @@ def predict_for_version(version: str):
     records = json_data if is_batch else [json_data]
 
     if not records:
-        logger.warning("no input data provided")
+        logger.warning("No input data provided")
         return jsonify({"error": "No input data provided"}), 400
 
     try:
@@ -672,15 +672,15 @@ def predict_for_version(version: str):
         return jsonify(responses if is_batch else responses[0]), 200
 
     except ValidationError as e:
-        logger.warning("validation failed")
+        logger.warning("Validation failed: %s", str(e))
         return jsonify({"error": str(e)}), 400
 
     except FileNotFoundError as e:
-        logger.warning("Model lookup failed")
+        logger.warning("Model lookup failed: %s", str(e))
         return jsonify({"error": str(e)}), 404
 
     except Exception as e:
-        logger.error("prediction failed")
+        logger.error("Prediction failed: %s", str(e))
 
         return jsonify({"error": str(e)}), 500
 
