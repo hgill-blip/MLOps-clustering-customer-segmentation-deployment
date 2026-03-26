@@ -1,0 +1,63 @@
+# Windows Makefile for local development
+# Usage examples:
+#   mingw32-make -f Makefile.win venv
+#   mingw32-make -f Makefile.win preprocess
+#   mingw32-make -f Makefile.win train
+#   mingw32-make -f Makefile.win all
+
+PYTHON=python
+VENV=.venv
+VENV_PYTHON=$(VENV)\Scripts\python.exe
+VENV_PIP=$(VENV)\Scripts\pip.exe
+DVC=$(VENV)\Scripts\dvc.exe
+
+CONFIG=config\default.yaml
+
+.PHONY: help venv install pull preprocess feature_engineering train all clean check
+
+help:
+	@echo Available targets:
+	@echo   venv                - Create virtual environment and install requirements
+	@echo   install             - Install requirements into existing venv
+	@echo   pull                - Pull DVC data
+	@echo   preprocess          - Run preprocessing
+	@echo   feature_engineering - Run feature engineering
+	@echo   train               - Run training
+	@echo   all                 - Run preprocess, feature_engineering, train
+	@echo   clean               - Remove common generated files
+	@echo   check               - Show Python and package info
+
+venv:
+	$(PYTHON) -m venv $(VENV)
+	$(VENV_PIP) install --upgrade pip
+	$(VENV_PIP) install -r requirements.txt
+
+install:
+	$(VENV_PIP) install --upgrade pip
+	$(VENV_PIP) install -r requirements.txt
+
+pull:
+	$(VENV_PYTHON) -m dvc pull
+
+preprocess:
+	$(VENV_PYTHON) src\preprocess.py --config $(CONFIG)
+
+feature_engineering:
+	$(VENV_PYTHON) src\feature_engineering.py --config $(CONFIG)
+
+train:
+	$(VENV_PYTHON) src\train.py --config $(CONFIG)
+
+all: preprocess feature_engineering train tune promote_models clustering_visuals
+
+check:
+	$(VENV_PYTHON) --version
+	$(VENV_PIP) --version
+	$(VENV_PYTHON) -m pip show mlflow
+	$(VENV_PYTHON) -m pip show dvc
+	$(VENV_PYTHON) -m pip show dagshub
+
+clean:
+	if exist __pycache__ rmdir /s /q __pycache__
+	if exist .pytest_cache rmdir /s /q .pytest_cache
+	if exist mlruns rmdir /s /q mlruns
