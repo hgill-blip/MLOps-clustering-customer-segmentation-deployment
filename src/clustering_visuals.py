@@ -81,15 +81,9 @@ import pandas as pd
 import umap
 from sklearn.tree import DecisionTreeClassifier
 
-try:
-    from src.train import prepare_feature_matrix
-except ModuleNotFoundError:
-    from train import prepare_feature_matrix
+from train import prepare_feature_matrix #removed try/except to stardardize imports for Docker.
 
-try:
-    from src.utils.config import load_config
-except ModuleNotFoundError:
-    from utils.config import load_config
+from utils.config import load_config
 
 
 def safe_name(text: str) -> str:
