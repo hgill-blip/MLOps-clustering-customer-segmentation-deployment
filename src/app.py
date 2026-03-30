@@ -92,11 +92,8 @@ import pandas as pd
 from flasgger import Swagger
 from flask import Flask, jsonify, request
 
-try:
-    from src.utils.config import load_config
-except ModuleNotFoundError:
-    from utils.config import load_config
-
+from src.utils.config import load_config #removed try/except to stardardize imports for Docker.
+     
 # ---- Logging configuration ----
 
 log_dir = os.environ.get("LOG_DIR", "logs")

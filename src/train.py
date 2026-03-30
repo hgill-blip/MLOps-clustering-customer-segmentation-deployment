@@ -82,10 +82,8 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import QuantileTransformer
 
-try:
-    from src.utils.config import load_config
-except ModuleNotFoundError:
-    from utils.config import load_config
+
+from utils.config import load_config #removed try/except to stardardize imports for Docker.
 
 
 def safe_name(text: str) -> str:

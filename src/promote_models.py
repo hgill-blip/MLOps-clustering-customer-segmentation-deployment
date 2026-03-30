@@ -88,15 +88,8 @@ from pathlib import Path
 
 import pandas as pd
 
-try:
-    from src.utils.config import load_config
-except ModuleNotFoundError:
-    from utils.config import load_config
-
-try:
-    from src.train import build_pipeline, prepare_feature_matrix, safe_name
-except ModuleNotFoundError:
-    from train import build_pipeline, prepare_feature_matrix, safe_name
+from utils.config import load_config #removed try/except to stardardize imports for Docker.
+from train import build_pipeline, prepare_feature_matrix, safe_name
 
 
 def parse_args() -> argparse.Namespace:

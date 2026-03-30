@@ -66,10 +66,8 @@ import argparse
 
 import pandas as pd
 
-try:
-    from src.utils.config import load_config
-except ModuleNotFoundError:
-    from utils.config import load_config
+from src.utils.config import load_config #removed try/except to stardardize imports for Docker.
+
 
 
 def coerce_binary(series: pd.Series) -> pd.Series:
