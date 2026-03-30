@@ -25,7 +25,7 @@ mlflow.db
 Dockerfile
 dockerfile.mlflow
 docker-compose.yml
-.dockerignoredocke
+.dockerignore
 
 
 # Tests
