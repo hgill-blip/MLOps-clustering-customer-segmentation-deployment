@@ -253,6 +253,12 @@ Note: Run your experiment first to train model before running docker container.
 ### Build the Docker image
 
 ```bash
+Docker Hub Images:
+- https://hub.docker.com/r/scoobydinz/churn-api
+- https://hub.docker.com/r/scoobydinz/churn-mlflow
+```
+
+```bash
 docker build -t goauto-api .
 '''
 ### Run the Docker container
