@@ -27,11 +27,21 @@ services:
     volumes:
       - ./mlruns:/app/mlruns
     environment:
-      #- MLFLOW_SERVER_ALLOWED_HOSTS=mlflow,mlflow:5001,localhost,127.0.0.1
-      #- MLFLOW_SERVER_ALLOWED_HOSTS=mlflow,mlflow:5001,localhost,127.0.0.1,.app.github.dev
-      #- MLFLOW_SERVER_ALLOWED_HOSTS="*"
       MLFLOW_SERVER_ALLOWED_HOSTS: "*"
       MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: "*"
+    networks:
+      - ml-network
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
     networks:
       - ml-network
     restart: unless-stopped

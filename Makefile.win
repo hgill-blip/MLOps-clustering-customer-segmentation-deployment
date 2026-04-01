@@ -1,9 +1,16 @@
 # Windows Makefile for local development
 # Usage examples:
-#   mingw32-make -f Makefile.win venv
-#   mingw32-make -f Makefile.win preprocess
-#   mingw32-make -f Makefile.win train
-#   mingw32-make -f Makefile.win all
+#   make -f Makefile.win venv
+#   make -f Makefile.win install
+#   make -f Makefile.win check
+#   make -f Makefile.win preprocess
+#   make -f Makefile.win feature_engineering
+#   make -f Makefile.win train
+#   make -f Makefile.win tune
+#   make -f Makefile.win promote_models
+#   make -f Makefile.win clustering_visuals
+#   make -f Makefile.win all
+#   set-alias make "C:\Program Files (x86)\GnuWin32\bin\make.exe"
 
 PYTHON=python
 VENV=.venv
@@ -13,7 +20,7 @@ DVC=$(VENV)\Scripts\dvc.exe
 
 CONFIG=config\default.yaml
 
-.PHONY: help venv install pull preprocess feature_engineering train all clean check
+.PHONY: help venv install pull preprocess feature_engineering train tune promote_models clustering_visuals all clean check
 
 help:
 	@echo Available targets:
@@ -23,7 +30,10 @@ help:
 	@echo   preprocess          - Run preprocessing
 	@echo   feature_engineering - Run feature engineering
 	@echo   train               - Run training
-	@echo   all                 - Run preprocess, feature_engineering, train
+	@echo   tune                - Run tuning
+	@echo   promote_models      - Promote selected models
+	@echo   clustering_visuals  - Generate clustering visuals
+	@echo   all                 - Run preprocess, feature_engineering, train, tune, promote_models, clustering_visuals
 	@echo   clean               - Remove common generated files
 	@echo   check               - Show Python and package info
 
@@ -42,13 +52,35 @@ pull:
 preprocess:
 	$(VENV_PYTHON) src\preprocess.py --config $(CONFIG)
 
+
+
 feature_engineering:
 	$(VENV_PYTHON) src\feature_engineering.py --config $(CONFIG)
 
 train:
 	$(VENV_PYTHON) src\train.py --config $(CONFIG)
 
+tune:
+	$(VENV_PYTHON) src\tune.py --config $(CONFIG)
+
+promote_models:
+	$(VENV_PYTHON) src\promote_models.py --config $(CONFIG)
+
+clustering_visuals:
+	$(VENV_PYTHON) src\clustering_visuals.py --config $(CONFIG)
+
 all: preprocess feature_engineering train tune promote_models clustering_visuals
+
+tests:
+	$(VENV_PYTHON) -m pytest tests/test_api.py -v
+
+api:
+	$(VENV_PYTHON) src\app.py
+
+mlflow-ui:
+	$(VENV_PYTHON) -m mlflow ui --backend-store-uri mlruns
+
+
 
 check:
 	$(VENV_PYTHON) --version
@@ -61,3 +93,5 @@ clean:
 	if exist __pycache__ rmdir /s /q __pycache__
 	if exist .pytest_cache rmdir /s /q .pytest_cache
 	if exist mlruns rmdir /s /q mlruns
+
+

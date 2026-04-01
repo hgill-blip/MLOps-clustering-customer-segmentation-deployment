@@ -29,3 +29,6 @@ pathspec==0.12.1
 
 # requirements for docker production 
 gunicorn
+
+
+prometheus-client
