@@ -90,7 +90,10 @@ import logging
 
 import pandas as pd
 from flasgger import Swagger
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, Response, g
+from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
+import time
+
 
 try:
     from src.utils.config import load_config
@@ -121,6 +124,20 @@ app = Flask(__name__)
 # Flasgger adds Swagger-based API docs, typically visible at /apidocs/
 swagger = Swagger(app)
 
+# -------------------------------------------------------------------
+# Prometheus metrics setup
+# -------------------------------------------------------------------
+REQUEST_COUNT = Counter(
+    "api_requests_total",
+    "Total number of API requests",
+    ["method", "endpoint", "status_code"],
+)
+
+REQUEST_LATENCY = Histogram(
+    "api_request_latency_seconds",
+    "API request latency in seconds",
+    ["endpoint"],
+)
 
 # -------------------------------------------------------------------
 # Project configuration and paths
@@ -683,6 +700,31 @@ def predict_for_version(version: str):
         logger.error("Prediction failed: %s", str(e))
 
         return jsonify({"error": str(e)}), 500
+    
+
+# -------------------------------------------------------------------
+# Prometheus request hooks
+# -------------------------------------------------------------------
+@app.before_request
+def start_timer():
+    g.start_time = time.time()
+
+
+@app.after_request
+def record_metrics(response):
+    endpoint = request.path
+    latency = time.time() - getattr(g, "start_time", time.time())
+
+    REQUEST_COUNT.labels(
+        method=request.method,
+        endpoint=endpoint,
+        status_code=str(response.status_code),
+    ).inc()
+
+    REQUEST_LATENCY.labels(endpoint=endpoint).observe(latency)
+
+    return response
+
 
 
 # -------------------------------------------------------------------
@@ -721,7 +763,9 @@ def home():
         "versions_available": list(models_by_version.keys())
     }), 200
 
-
+@app.route("/metrics", methods=["GET"])
+def metrics():
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
     
 @app.route("/health", methods=["GET"])
 def health():

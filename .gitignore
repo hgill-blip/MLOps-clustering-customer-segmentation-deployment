@@ -20,3 +20,5 @@ mlflow.db
 
 # ---- IDE ----
 .vscode/logs/
+
+logs/
