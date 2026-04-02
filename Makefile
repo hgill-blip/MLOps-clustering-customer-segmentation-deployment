@@ -1,7 +1,8 @@
 .PHONY: venv preprocess feature_engineering train train-mlflow tune promote clustering_visuals tests api mlflow-ui dvc-push dvc-pull all check clean clean-all \
 docker-build docker-run docker-stop docker-rm docker-logs docker-shell docker-rebuild \
 mlflow-docker-build mlflow-docker-run mlflow-docker-stop mlflow-docker-rm mlflow-docker-logs \
-docker-compose-up docker-compose-down docker-compose-logs api-logs mlflow-logs docker-compose-train docker-compose-tune
+docker-compose-up docker-compose-down docker-compose-logs api-logs mlflow-logs docker-compose-train docker-compose-tune \
+deploy
 
 # ------------------------------------------------------------------
 # Variables
@@ -148,6 +149,24 @@ docker-compose-train:
 
 docker-compose-tune:
 	docker compose run --rm api python src/tune.py --config config/default.yaml
+
+
+# ------------------------------------------------------------------
+# Cloud deployment
+# ------------------------------------------------------------------
+DOCKER_USER = scoobydinz
+IMAGE_NAME = churn-api
+SERVICE_NAME = clustering-prediction-api
+
+deploy:
+	gcloud run deploy $(SERVICE_NAME) \
+		--image docker.io/$(DOCKER_USER)/$(IMAGE_NAME):latest \
+		--platform managed \
+		--region us-central1 \
+		--port 5000 \
+		--allow-unauthenticated
+
+
 
 # ------------------------------------------------------------------
 # End-to-end workflows
