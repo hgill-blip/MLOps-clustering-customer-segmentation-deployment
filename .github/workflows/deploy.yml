@@ -1,0 +1,49 @@
+name: CD — Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+# if tests fail, the deploy job will not run
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: pytest
+# only runs if two conditions met 1) the test job is successful and 2) the push is to the main branch
+# if someone pushed to a different branch, the deploy job will be skipped
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code  # clone code 
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud    # sets up creds so glcloud commands work 
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK     # installs gcloud cli on runner 
+        uses: google-github-actions/setup-gcloud@v2 
+
+      - name: Build and push to Artifact Registry      # 3 steps 1) configure docker to use gcloud as a credential helper for the Artifact Registry 2) build the docker image and tag it with the commit sha 3) push the image to Artifact Registry
+        run: |
+          gcloud auth configure-docker us-central1-docker.pkg.dev
+          docker build -t us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/clustering-prediction-api/clustering-prediction-api:${{ github.sha }} .
+          docker push us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/clustering-prediction-api/clustering-prediction-api:${{ github.sha }}
+
+      - name: Deploy to Cloud Run    # points at artifact registry rather than docker hub 
+        run: |
+          gcloud run deploy clustering-prediction-api \
+            --image us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/clustering-prediction-api/clustering-prediction-api:${{ github.sha }} \
+            --platform managed \
+            --region us-central1 \
+            --port 5000 \
+            --allow-unauthenticated
