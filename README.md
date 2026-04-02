@@ -288,6 +288,9 @@ docker rm goauto-api
 ## Deployment (Google Cloud)
 This project is deployed on Google Cloud Platform. Specififcally, on a Google Cloud Run - a serverless container built ontop of Kubernetes. Cloud Run takes a Docker image, runs it, and gives back a URL (there is no need for servers, nor SSL certificates). When the traffic to the url stops, the container shuts down eveything so you aren't charged for usage in the cloud. 
 
+Cloud run service link (ie. live API): https://clustering-prediction-api-860550709582.us-central1.run.app
+Note: you can attach the endpoints just as you did with the flask api url. 
+
 ### 1. Deploy the API to Google Cloud Run
 ```bash
 # can use 
@@ -296,6 +299,46 @@ make deploy
 # or this if above doesn't work - note: test this out 
 DOCKER_USER=scoobydinz make deploy
 ```
+
+## Continuous Integration (CI) & Continuous Delivery (CD)
+This project uses GitHub Actions to automate testing (CI) and deployment (CD) to Google Cloud Run.
+- Deployment is triggered on push to main 
+- Tests must pass before deplyoment
+- No manual Google Cloud Platform (GCP) commands needed
+
+CI workflow is defined in 
+```bash
+.github/workflows/ci.yml
+```
+Runs automatically on:
+- every push to main
+- every pull request
+
+What CI does:
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pytest
+```
+- Installs dependencies
+- runs all unit tests
+- fails if any test fails 
+- pull requests trigger CI 
+
+This ensures the code can be merged. 
+
+CD Workflows defined in
+The workflow is defined in 
+```bash
+.github/workflows/deploy.yml
+```
+runs only when code pushed to main.
+
+Pipeline flow:
+1. Run tests
+2. Build Docker image
+3. Push to Google Artifcat Registry 
+4. Deploy to Google Cloud Run 
 
 
 
@@ -311,4 +354,4 @@ DOCKER_USER=scoobydinz make deploy
 
 
 
-# CI test
+
