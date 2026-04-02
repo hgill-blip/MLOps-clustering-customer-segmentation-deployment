@@ -33,7 +33,9 @@ def test_build_features_basic():
         "anytime_loyal",
     ]
 
-    features = build_features(df, feature_cols)
+    #features = build_features(df, feature_cols)
+    features = build_features(df, feature_cols, id_cols=["vin"])
+
 
     assert "appointment_count" in features.columns
     assert "car_age" in features.columns
