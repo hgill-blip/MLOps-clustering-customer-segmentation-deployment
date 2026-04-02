@@ -274,12 +274,12 @@ docker ps
 docker logs goauto-api
 ```
 
-# 5. Train model 
+### 5. Train model 
 ```bash
 docker compose run --rm api python src/train.py --config config/default.yaml 
 ```
 
-# 6. Stop/remove docker container
+### 6. Stop/remove docker container
 ```bash
 docker stop goauto-api
 docker rm goauto-api
