@@ -15,3 +15,4 @@ EXPOSE 5000
 
 # start the application using gunicorn, switch to src directory, bind to all interfaces on port 5000, and specify the app module and app object to run
 CMD ["gunicorn", "--chdir", "src", "--bind", "0.0.0.0:5000", "app:app"]
+
