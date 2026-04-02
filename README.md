@@ -241,48 +241,61 @@ Swagger documentation:
 make tests
 ```
 
-### 5. Docker
-## Docker Deployment
-
+## Docker
 This project can also be run using Docker for a portable and reproducible API setup.
 
 The Docker image packages the Flask API, dependencies, and promoted model artifacts so the service can run consistently across environments. 
 
 Note: Run your experiment first to train model before running docker container. 
 
-### Build the Docker image
+### Docker image url
 
-```bash
 Docker Hub Images:
 - https://hub.docker.com/r/scoobydinz/churn-api
 - https://hub.docker.com/r/scoobydinz/churn-mlflow
-```
 
+### 1. Build the docker image 
 ```bash
 docker build -t goauto-api .
-'''
-### Run the Docker container
-''' docker run -p 5000:5000 --name goauto-api -d goauto-api
-'''
-### Check the running container
-'''docker ps
-'''
+```
 
-### View container logs
+### 2. Run Docker container
+```bash
+docker run -p 5000:5000 --name goauto-api -d goauto-api
+```
 
-'''docker logs goauto-api
-'''
+### 3. Check running container
+```bash
+docker ps
+```
 
-### Train model
-'''docker compose run --rm api python src/train.py --config config/default.yaml 
-'''
+### 4. View container logs
+```bash
+docker logs goauto-api
+```
 
-### Stop or remove docker container
-''' docker stop goauto-api
+# 5. Train model 
+```bash
+docker compose run --rm api python src/train.py --config config/default.yaml 
+```
+
+# 6. Stop/remove docker container
+```bash
+docker stop goauto-api
 docker rm goauto-api
-'''
+```
 
+## Deployment (Google Cloud)
+This project is deployed on Google Cloud Platform. Specififcally, on a Google Cloud Run - a serverless container built ontop of Kubernetes. Cloud Run takes a Docker image, runs it, and gives back a URL (there is no need for servers, nor SSL certificates). When the traffic to the url stops, the container shuts down eveything so you aren't charged for usage in the cloud. 
 
+### 1. Deploy the API to Google Cloud Run
+```bash
+# can use 
+make deploy
+
+# or this if above doesn't work - note: test this out 
+DOCKER_USER=scoobydinz make deploy
+```
 
 
 
