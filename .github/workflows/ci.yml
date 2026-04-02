@@ -1,0 +1,28 @@
+name: CI — Tests
+# defines when workflow runs; trigger on 2 events (push to main and every pull targeting main)
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+# only one job in this workflow, named "test"
+jobs:
+  test:
+    runs-on: ubuntu-latest  # machine is created when job starts, destroyed when finsihed
+
+    steps:
+      - name: Checkout code  # clones repo into runner's workspace; prebuilt action by Github
+        uses: actions/checkout@v4
+
+      - name: Set up Python   # specific python version; ensure it matches docker image and local dev
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests  # if test fails - ecist with non-zero code - job marked as fail and github shows red x on commit
+        run: pytest
