@@ -1,5 +1,5 @@
 """
-monitoring.py — Prometheus metrics for training processes.
+monitoring.py — Prometheus metrics for clustering training processes.
 """
 
 import os
@@ -10,31 +10,33 @@ from prometheus_client import start_http_server, Counter, Gauge
 
 
 class TrainingMonitor:
-    """Base training monitor with common metrics."""
+    """Training monitor for clustering metrics and system usage."""
 
     def __init__(self, port=8002):
         self.port = port
 
         # Training progress
-        self.epochs_completed = Counter(
-            "training_epochs_completed_total",
-            "Total training epochs completed",
+        self.models_trained = Counter(
+            "dealer_models_trained_total",
+            "Total dealer-specific clustering models trained",
         )
         self.training_duration = Gauge(
             "training_duration_seconds",
             "Time elapsed since training started",
         )
 
-        # Model performance
-        self.train_accuracy = Gauge("training_accuracy", "Training set accuracy")
-        self.val_accuracy = Gauge("validation_accuracy", "Validation set accuracy")
-        self.train_f1 = Gauge("training_f1_score", "Training set F1 score")
-        self.val_f1 = Gauge("validation_f1_score", "Validation set F1 score")
-
-        # Feature importance
-        self.feature_importance = Gauge(
-            "feature_importance", "Feature importance value",
-            ["feature_name"],
+        # Clustering quality metrics
+        self.silhouette_score = Gauge(
+            "clustering_silhouette_score",
+            "Silhouette score for clustering",
+        )
+        self.calinski_harabasz_score = Gauge(
+            "clustering_calinski_harabasz_score",
+            "Calinski-Harabasz score for clustering",
+        )
+        self.davies_bouldin_index = Gauge(
+            "clustering_davies_bouldin_index",
+            "Davies-Bouldin index for clustering",
         )
 
         # System resources
@@ -61,20 +63,9 @@ class TrainingMonitor:
             self.memory_percent.set(process.memory_percent())
             time.sleep(5)
 
-    def record_epoch(self, train_acc=None, val_acc=None, train_f1=None, val_f1=None):
-        self.epochs_completed.inc()
-        if train_acc is not None:
-            self.train_accuracy.set(train_acc)
-        if val_acc is not None:
-            self.val_accuracy.set(val_acc)
-        if train_f1 is not None:
-            self.train_f1.set(train_f1)
-        if val_f1 is not None:
-            self.val_f1.set(val_f1)
-
-    def record_feature_importance(self, importance_dict, top_n=5):
-        sorted_features = sorted(
-            importance_dict.items(), key=lambda x: x[1], reverse=True
-        )[:top_n]
-        for name, value in sorted_features:
-            self.feature_importance.labels(feature_name=name).set(value)
+    def record_clustering_metrics(self, silhouette, calinski_harabasz, davies_bouldin):
+        """Record one completed dealer-model training result."""
+        self.models_trained.inc()
+        self.silhouette_score.set(silhouette)
+        self.calinski_harabasz_score.set(calinski_harabasz)
+        self.davies_bouldin_index.set(davies_bouldin)
