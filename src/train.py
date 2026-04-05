@@ -82,8 +82,15 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import QuantileTransformer
 
+try:
+    from src.utils.config import load_config
+    from src.utils.monitoring import TrainingMonitor
+except ModuleNotFoundError:
+    from utils.config import load_config
+    from utils.monitoring import TrainingMonitor
 
-from utils.config import load_config #removed try/except to stardardize imports for Docker.
+import time
+
 
 
 def safe_name(text: str) -> str:
@@ -362,6 +369,12 @@ def main():
     args = parse_args()
     cfg = load_config(args.config)
 
+    monitor = TrainingMonitor(port=8002)
+    monitor.start()
+    training_start = time.time()
+
+
+
     # ------------------------------------------------------------------
     # Resolve paths and config values
     # ------------------------------------------------------------------
@@ -469,6 +482,19 @@ def main():
             # Transform the same inputs to compute clustering metrics.
             X_scaled = pipeline.named_steps["scaler"].transform(X)
             metrics = compute_metrics(X_scaled, labels)
+            # Record one training step worth of monitoring metrics
+            silhouette_val = metrics.get("silhouette")
+            calinski_val = metrics.get("calinski_harabasz")
+            davies_val = metrics.get("davies_bouldin")
+
+
+            monitor.record_clustering_metrics(
+            silhouette=0.0 if pd.isna(silhouette_val) else float(silhouette_val),
+            calinski_harabasz=0.0 if pd.isna(calinski_val) else float(calinski_val),
+            davies_bouldin=0.0 if pd.isna(davies_val) else float(davies_val),
+            )
+            
+           
             all_metrics.append(metrics)
 
             # ------------------------------------------------------------------
@@ -536,9 +562,12 @@ def main():
         combined_path = os.path.join(preds_dir, f"predictions_all_dealers_k{k}.csv")
         combined.to_csv(combined_path, index=False)
         mlflow.log_artifact(combined_path, artifact_path="predictions")
-
+        monitor.training_duration.set(time.time() - training_start)
         print(f"\nMLflow runs logged to {cfg['mlflow']['tracking_uri']}")
         print("Done.")
+        print("Waiting 30 seconds so Prometheus can scrape training metrics...")
+        time.sleep(30)
+        monitor.stop()
 
 
 if __name__ == "__main__":

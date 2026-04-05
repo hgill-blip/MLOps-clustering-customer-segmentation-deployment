@@ -85,9 +85,12 @@ import mlflow
 import pandas as pd
 
 
-from utils.config import load_config #removed try/except to stardardize imports for Docker.
-
-from train import build_pipeline, compute_metrics, prepare_feature_matrix
+try:
+    from src.utils.config import load_config
+    from src.train import build_pipeline, compute_metrics, prepare_feature_matrix
+except ModuleNotFoundError:
+    from utils.config import load_config
+    from train import build_pipeline, compute_metrics, prepare_feature_matrix
 
 
 def parse_args():
