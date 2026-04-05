@@ -32,3 +32,6 @@ gunicorn
 
 
 prometheus-client
+prometheus-flask-exporter
+psutil
+evidently

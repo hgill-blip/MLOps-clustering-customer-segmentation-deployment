@@ -90,9 +90,10 @@ import logging
 
 import pandas as pd
 from flasgger import Swagger
-from flask import Flask, jsonify, request, Response, g
-from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
+from flask import Flask, jsonify, request
+from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST,Gauge
 import time
+from prometheus_flask_exporter import PrometheusMetrics
 
 
 from src.utils.config import load_config #removed try/except to stardardize imports for Docker.
@@ -122,18 +123,37 @@ app = Flask(__name__)
 swagger = Swagger(app)
 
 # -------------------------------------------------------------------
-# Prometheus metrics setup
+# Prometheus auto-instrumentation
 # -------------------------------------------------------------------
-REQUEST_COUNT = Counter(
-    "api_requests_total",
-    "Total number of API requests",
-    ["method", "endpoint", "status_code"],
+# Auto-collect generic Flask HTTP metrics for all routes.
+# path=None means we will register /metrics manually ourselves.
+metrics = PrometheusMetrics(app, path=None)
+
+
+
+# -------------------------------------------------------------------
+# Prometheus custom application metrics
+# -------------------------------------------------------------------
+# These are domain-specific metrics for our prediction API.
+# PrometheusMetrics(app, path=None) already gives us generic Flask HTTP metrics.
+# The metrics below focus on model/prediction behavior.
+
+PREDICTION_REQUESTS = Counter(
+    "prediction_requests_total",
+    "Total prediction requests by model version and outcome",
+    ["model_version", "status"],
 )
 
-REQUEST_LATENCY = Histogram(
-    "api_request_latency_seconds",
-    "API request latency in seconds",
-    ["endpoint"],
+PREDICTION_LATENCY = Histogram(
+    "prediction_duration_seconds",
+    "Time spent processing a prediction request",
+    ["model_version"],
+    buckets=[0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5],
+)
+
+ACTIVE_MODELS = Gauge(
+    "active_models_loaded",
+    "Number of models currently loaded in memory",
 )
 
 # -------------------------------------------------------------------
@@ -668,10 +688,12 @@ def predict_for_version(version: str):
     flask.Response
         JSON response with either prediction results or an error message.
     """
+    start_time = time.time()
     json_data = request.get_json(silent=True)
 
     if json_data is None or json_data == "":
         logger.warning("No input data provided")
+        PREDICTION_REQUESTS.labels(model_version=version, status="validation_error").inc()
         return jsonify({"error": "No input data provided"}), 400
 
     is_batch = isinstance(json_data, list)
@@ -679,48 +701,33 @@ def predict_for_version(version: str):
 
     if not records:
         logger.warning("No input data provided")
+        PREDICTION_REQUESTS.labels(model_version=version, status="validation_error").inc()
         return jsonify({"error": "No input data provided"}), 400
 
     try:
         responses = [predict_one_record(version, record) for record in records]
+
+        duration = time.time() - start_time
+        PREDICTION_REQUESTS.labels(model_version=version, status="success").inc()
+        PREDICTION_LATENCY.labels(model_version=version).observe(duration)
+
         return jsonify(responses if is_batch else responses[0]), 200
 
     except ValidationError as e:
         logger.warning("Validation failed: %s", str(e))
+        PREDICTION_REQUESTS.labels(model_version=version, status="validation_error").inc()
         return jsonify({"error": str(e)}), 400
 
     except FileNotFoundError as e:
         logger.warning("Model lookup failed: %s", str(e))
+        PREDICTION_REQUESTS.labels(model_version=version, status="error").inc()
         return jsonify({"error": str(e)}), 404
 
     except Exception as e:
         logger.error("Prediction failed: %s", str(e))
-
+        PREDICTION_REQUESTS.labels(model_version=version, status="error").inc()
         return jsonify({"error": str(e)}), 500
     
-
-# -------------------------------------------------------------------
-# Prometheus request hooks
-# -------------------------------------------------------------------
-@app.before_request
-def start_timer():
-    g.start_time = time.time()
-
-
-@app.after_request
-def record_metrics(response):
-    endpoint = request.path
-    latency = time.time() - getattr(g, "start_time", time.time())
-
-    REQUEST_COUNT.labels(
-        method=request.method,
-        endpoint=endpoint,
-        status_code=str(response.status_code),
-    ).inc()
-
-    REQUEST_LATENCY.labels(endpoint=endpoint).observe(latency)
-
-    return response
 
 
 
@@ -729,6 +736,8 @@ def record_metrics(response):
 # -------------------------------------------------------------------
 # This is important because we do not want to re-open pickle files on every request.
 models_by_version = load_all_versioned_models()
+# Set the number of active models currently loaded in memory.
+ACTIVE_MODELS.set(sum(len(version_models) for version_models in models_by_version.values()))
 
 
 
@@ -761,8 +770,14 @@ def home():
     }), 200
 
 @app.route("/metrics", methods=["GET"])
-def metrics():
-    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
+def prometheus_metrics():
+    """
+    Expose Prometheus metrics in text format.
+    This includes:
+    - auto-generated Flask HTTP metrics
+    - custom prediction metrics
+    """
+    return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
     
 @app.route("/health", methods=["GET"])
 def health():
