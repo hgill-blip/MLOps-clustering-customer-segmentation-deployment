@@ -11,6 +11,8 @@
 #   make -f Makefile.win clustering_visuals
 #   make -f Makefile.win all
 #   set-alias make "C:\Program Files (x86)\GnuWin32\bin\make.exe"
+#  curl.exe http://localhost:5000/health
+#  curl.exe http://localhost:5000/metrics
 
 PYTHON=python
 VENV=.venv

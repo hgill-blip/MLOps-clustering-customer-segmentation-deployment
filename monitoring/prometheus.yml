@@ -11,3 +11,10 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["api:5000"]
+
+  - job_name: "model-training"
+    scrape_interval: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8002"]
+    scrape_timeout: 3s

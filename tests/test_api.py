@@ -210,3 +210,33 @@ def test_v2_single_prediction(client, valid_payload):
 
     assert response.status_code == 200
     assert response.json["model_version"] == "v2"
+
+
+    assert "prediction" in response.json
+    assert "dealer_name" in response.json
+    assert "cluster" in response.json
+
+
+# ---- Step 17: Prometheus metrics ----
+
+def test_metrics(client):
+    """
+    Test that the /metrics endpoint returns Prometheus-format output.
+    """
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert b"flask_http_request" in response.data
+
+
+@pytest.mark.skipif(not version_has_models("v1"), reason="No promoted models loaded for v1")
+def test_custom_prediction_counter(client, valid_payload):
+    """
+    Test that prediction-related Prometheus metrics are exposed after a request.
+    """
+    prediction_response = client.post("/v1/predict", json=valid_payload)
+    assert prediction_response.status_code == 200
+
+    metrics_response = client.get("/metrics")
+    assert metrics_response.status_code == 200
+    assert b"prediction_requests_total" in metrics_response.data
