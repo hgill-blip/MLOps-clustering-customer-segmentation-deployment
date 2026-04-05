@@ -46,7 +46,12 @@ services:
       - api
     networks:
       - ml-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    
     restart: unless-stopped
+    
+
  
 
   grafana:
