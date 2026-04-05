@@ -115,7 +115,8 @@ The project is designed as a staged pipeline:
 ├── monitoring/
 │   ├── grafana/
 │   │   ├── dashboards/
-│   │   │   └── api-dashboard.json
+│   │   │   ├── api-dashboard.json
+│   │   └── training-dashboard.json
 │   │   └── provisioning/
 │   │       ├── dashboards/
 │   │       │   └── dashboards.yml
@@ -371,7 +372,7 @@ Pipeline flow:
 
 ## Monitoring and Observability
 
-This project includes monitoring for both the deployed API and the training workflow.
+This project includes monitoring for both the deployed API and the clustering training workflow.
 
 ### API Monitoring
 The Flask API exposes Prometheus metrics at `/metrics`.
@@ -387,13 +388,14 @@ Prometheus scrapes the API metrics endpoint, and Grafana is used to visualize th
 ### Training Monitoring
 A standalone training monitoring module is provided in `src/utils/monitoring.py`.
 
-It is designed to expose training-related metrics such as:
-- epochs completed
+It is designed to expose clustering training metrics such as:
+- dealer models trained total
 - training duration
-- training and validation accuracy
-- training and validation F1 score
-- feature importance
-- CPU and memory usage
+- clustering silhouette score
+- clustering Calinski-Harabasz score
+- clustering Davies-Bouldin index
+- CPU usage
+- memory usage
 
 Prometheus is also configured with a training scrape target on port `8002`.
 
@@ -415,8 +417,3 @@ Exposed local services:
 - MLflow: `http://localhost:5001`
 - Prometheus: `http://localhost:9090`
 - Grafana: `http://localhost:3000`
-
-
-
-
-
