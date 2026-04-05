@@ -58,7 +58,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from utils.config import load_config #removed try/except to stardardize imports for Docker.
+from src.utils.config import load_config #removed try/except to stardardize imports for Docker.
 
 
 def parse_cost(value) -> float:
