@@ -33,6 +33,29 @@ services:
       - ml-network
     restart: unless-stopped
 
+  training-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: training-monitor
+    command: python -m src.train --config config/default.yaml
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./outputs:/app/outputs
+      - ./config:/app/config
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5001
+      - LOG_DIR=/app/logs
+    depends_on:
+      - mlflow
+    networks:
+      - ml-network
+    restart: unless-stopped
+
   
   prometheus:
     image: prom/prometheus:latest
@@ -44,10 +67,10 @@ services:
       - "9090:9090"
     depends_on:
       - api
+      - training-monitor
     networks:
       - ml-network
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    
     
     restart: unless-stopped
     
