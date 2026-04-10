@@ -5,6 +5,8 @@
 
 This repository extends a previous machine learning project into a more operational, reproducible, and maintainable ML system. The project applies MLOps and software development practices so that a team can run, test, reproduce, interpret, and serve a clustering workflow more reliably.
 
+The main business problem we are trying to solve is using unsupervised clustoring to identify loyalty driven car dealership performance over 7 dealerships. Our team substituted the clients data with a dummy datset to honor the privacy requirments.
+
 ---
 
 # Team Members
